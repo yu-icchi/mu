@@ -94,6 +94,7 @@ func (a *Action) AddStepSummary(msg string) error {
 }
 
 func (a *Action) writeFile(path, msg string) error {
+	// #nosec G703 -- path comes from GITHUB_OUTPUT or GITHUB_STEP_SUMMARY, which the Actions runner sets.
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
 		return err

@@ -14,4 +14,5 @@ var (
 	errPanicOccurred      = errors.New("panic occurred")
 	errMultipleLockLabels = errors.New("multiple lock labels")
 	errInvalidForceUnlock = errors.New("invalid force unlock")
+	errNotMergeable       = errors.New("conflict")
 )

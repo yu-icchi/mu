@@ -141,7 +141,7 @@ func (a *App) executeIssueCommentEvent(ctx context.Context, event *github.IssueC
 		return err
 	}
 	if !pr.IsMergeable() {
-		return fmt.Errorf("conflict: %s", pr.MergeableState)
+		return fmt.Errorf("%w: %s", errNotMergeable, pr.MergeableState)
 	}
 	sha := pr.HeadSHA
 
