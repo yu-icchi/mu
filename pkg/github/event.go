@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"os"
 
-	githubv3 "github.com/google/go-github/v69/github"
+	githubv3 "github.com/google/go-github/v93/github"
 )
 
 const (

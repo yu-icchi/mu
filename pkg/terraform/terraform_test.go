@@ -50,7 +50,7 @@ func getEndpoint(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("http://%s:%d", host, mappedPort.Int()), nil
+	return fmt.Sprintf("http://%s:%d", host, mappedPort.Num()), nil
 }
 
 func TestTerraform_CompareVersion(t *testing.T) {

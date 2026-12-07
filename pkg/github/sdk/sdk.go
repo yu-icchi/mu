@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/url"
 
-	githubv3 "github.com/google/go-github/v69/github"
+	githubv3 "github.com/google/go-github/v93/github"
 	"github.com/shurcooL/githubv4"
 )
 
@@ -18,8 +18,8 @@ type Actions interface {
 }
 
 type Issues interface {
-	CreateComment(ctx context.Context, owner, repo string, number int, comment *githubv3.IssueComment) (*githubv3.IssueComment, *githubv3.Response, error)
-	CreateLabel(ctx context.Context, owner, resp string, label *githubv3.Label) (*githubv3.Label, *githubv3.Response, error)
+	CreateComment(ctx context.Context, owner, repo string, number int, comment githubv3.IssueCommentRequest) (*githubv3.IssueComment, *githubv3.Response, error)
+	CreateLabel(ctx context.Context, owner, resp string, label githubv3.CreateIssueLabelRequest) (*githubv3.Label, *githubv3.Response, error)
 	DeleteLabel(ctx context.Context, owner, repo, name string) (*githubv3.Response, error)
 	GetLabel(ctx context.Context, owner, repo, name string) (*githubv3.Label, *githubv3.Response, error)
 	AddLabelsToIssue(ctx context.Context, owner, repo string, number int, labels []string) ([]*githubv3.Label, *githubv3.Response, error)
@@ -33,7 +33,7 @@ type PullRequests interface {
 }
 
 type Repositories interface {
-	CreateStatus(ctx context.Context, owner, repo, ref string, status *githubv3.RepoStatus) (*githubv3.RepoStatus, *githubv3.Response, error)
+	CreateStatus(ctx context.Context, owner, repo, ref string, status githubv3.RepoStatus) (*githubv3.RepoStatus, *githubv3.Response, error)
 }
 
 type Reactions interface {

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	githubv3 "github.com/google/go-github/v69/github"
+	githubv3 "github.com/google/go-github/v93/github"
 	"github.com/shurcooL/githubv4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -86,8 +86,8 @@ func TestGithub_CreateIssueComment(t *testing.T) {
 				body:   "message",
 			},
 			prepare: func(ctx context.Context, m *mock, t *testing.T) {
-				m.issues.EXPECT().CreateComment(ctx, "test-owner", "test-repo", 1, &githubv3.IssueComment{
-					Body: githubv3.Ptr("message"),
+				m.issues.EXPECT().CreateComment(ctx, "test-owner", "test-repo", 1, githubv3.IssueCommentRequest{
+					Body: "message",
 				}).Return(&githubv3.IssueComment{}, &githubv3.Response{}, nil)
 			},
 			expect: nil,
@@ -99,8 +99,8 @@ func TestGithub_CreateIssueComment(t *testing.T) {
 				body:   "message",
 			},
 			prepare: func(ctx context.Context, m *mock, t *testing.T) {
-				m.issues.EXPECT().CreateComment(ctx, "test-owner", "test-repo", 1, &githubv3.IssueComment{
-					Body: githubv3.Ptr("message"),
+				m.issues.EXPECT().CreateComment(ctx, "test-owner", "test-repo", 1, githubv3.IssueCommentRequest{
+					Body: "message",
 				}).Return(nil, nil, assert.AnError)
 			},
 			expect: assert.AnError,
@@ -261,10 +261,10 @@ func TestGithub_CreateLabel(t *testing.T) {
 				color:       "test-color",
 			},
 			prepare: func(ctx context.Context, m *mock, t *testing.T) {
-				m.issues.EXPECT().CreateLabel(ctx, "test-owner", "test-repo", &githubv3.Label{
-					Name:        githubv3.Ptr("test-name"),
-					Description: githubv3.Ptr("test-description"),
-					Color:       githubv3.Ptr("test-color"),
+				m.issues.EXPECT().CreateLabel(ctx, "test-owner", "test-repo", githubv3.CreateIssueLabelRequest{
+					Name:        "test-name",
+					Description: new("test-description"),
+					Color:       new("test-color"),
 				}).Return(&githubv3.Label{}, &githubv3.Response{}, nil)
 			},
 			expect: nil,
@@ -277,10 +277,10 @@ func TestGithub_CreateLabel(t *testing.T) {
 				color:       "test-color",
 			},
 			prepare: func(ctx context.Context, m *mock, t *testing.T) {
-				m.issues.EXPECT().CreateLabel(ctx, "test-owner", "test-repo", &githubv3.Label{
-					Name:        githubv3.Ptr("test-name"),
-					Description: githubv3.Ptr("test-description"),
-					Color:       githubv3.Ptr("test-color"),
+				m.issues.EXPECT().CreateLabel(ctx, "test-owner", "test-repo", githubv3.CreateIssueLabelRequest{
+					Name:        "test-name",
+					Description: new("test-description"),
+					Color:       new("test-color"),
 				}).Return(nil, nil, assert.AnError)
 			},
 			expect: assert.AnError,
@@ -367,8 +367,8 @@ func TestGithub_GetLabel(t *testing.T) {
 			},
 			prepare: func(ctx context.Context, m *mock, t *testing.T) {
 				m.issues.EXPECT().GetLabel(ctx, "test-owner", "test-repo", "test-label").Return(&githubv3.Label{
-					Name:        githubv3.Ptr("test-name"),
-					Description: githubv3.Ptr("test-description"),
+					Name:        "test-name",
+					Description: new("test-description"),
 				}, &githubv3.Response{}, nil)
 			},
 			expect: &Label{
@@ -429,9 +429,9 @@ func TestGithub_ListReviews(t *testing.T) {
 				}).Return([]*githubv3.PullRequestReview{
 					{
 						User: &githubv3.User{
-							Login: githubv3.Ptr("user"),
+							Login: new("user"),
 						},
-						State: githubv3.Ptr("approve"),
+						State: new("approve"),
 					},
 				}, &githubv3.Response{
 					NextPage: 0,
@@ -457,9 +457,9 @@ func TestGithub_ListReviews(t *testing.T) {
 				}).Return([]*githubv3.PullRequestReview{
 					{
 						User: &githubv3.User{
-							Login: githubv3.Ptr("user"),
+							Login: new("user"),
 						},
-						State: githubv3.Ptr("approve"),
+						State: new("approve"),
 					},
 				}, &githubv3.Response{
 					NextPage: 100,
@@ -470,9 +470,9 @@ func TestGithub_ListReviews(t *testing.T) {
 				}).Return([]*githubv3.PullRequestReview{
 					{
 						User: &githubv3.User{
-							Login: githubv3.Ptr("user"),
+							Login: new("user"),
 						},
-						State: githubv3.Ptr("approve"),
+						State: new("approve"),
 					},
 				}, &githubv3.Response{
 					NextPage: 0,
@@ -612,20 +612,20 @@ func TestGithub_ListPullRequestsByLabel(t *testing.T) {
 					{
 						Labels: []*githubv3.Label{
 							{
-								Name:        githubv3.Ptr("test-label-A"),
-								Description: githubv3.Ptr("test-description"),
+								Name:        "test-label-A",
+								Description: new("test-description"),
 							},
 						},
-						ID:     githubv3.Ptr(int64(100)),
-						Number: githubv3.Ptr(100),
-						Title:  githubv3.Ptr("test-title"),
+						ID:     new(int64(100)),
+						Number: new(100),
+						Title:  new("test-title"),
 						CreatedAt: &githubv3.Timestamp{
 							Time: time.Date(2025, 2, 1, 12, 0, 0, 0, time.UTC),
 						},
 						Head: &githubv3.PullRequestBranch{
-							SHA: githubv3.Ptr("test-head-sha"),
+							SHA: new("test-head-sha"),
 						},
-						MergeableState: githubv3.Ptr("clean"),
+						MergeableState: new("clean"),
 					},
 				}, &githubv3.Response{
 					NextPage: 0,
@@ -653,20 +653,20 @@ func TestGithub_ListPullRequestsByLabel(t *testing.T) {
 					{
 						Labels: []*githubv3.Label{
 							{
-								Name:        githubv3.Ptr("test-label"),
-								Description: githubv3.Ptr("test-description"),
+								Name:        "test-label",
+								Description: new("test-description"),
 							},
 						},
-						ID:     githubv3.Ptr(int64(100)),
-						Number: githubv3.Ptr(100),
-						Title:  githubv3.Ptr("test-title-A"),
+						ID:     new(int64(100)),
+						Number: new(100),
+						Title:  new("test-title-A"),
 						CreatedAt: &githubv3.Timestamp{
 							Time: time.Date(2025, 2, 1, 12, 0, 0, 0, time.UTC),
 						},
 						Head: &githubv3.PullRequestBranch{
-							SHA: githubv3.Ptr("test-head-sha"),
+							SHA: new("test-head-sha"),
 						},
-						MergeableState: githubv3.Ptr("clean"),
+						MergeableState: new("clean"),
 					},
 				}, &githubv3.Response{
 					NextPage: 100,
@@ -683,20 +683,20 @@ func TestGithub_ListPullRequestsByLabel(t *testing.T) {
 					{
 						Labels: []*githubv3.Label{
 							{
-								Name:        githubv3.Ptr("test-label"),
-								Description: githubv3.Ptr("test-description"),
+								Name:        "test-label",
+								Description: new("test-description"),
 							},
 						},
-						ID:     githubv3.Ptr(int64(101)),
-						Number: githubv3.Ptr(101),
-						Title:  githubv3.Ptr("test-title-B"),
+						ID:     new(int64(101)),
+						Number: new(101),
+						Title:  new("test-title-B"),
 						CreatedAt: &githubv3.Timestamp{
 							Time: time.Date(2025, 2, 1, 12, 0, 0, 0, time.UTC),
 						},
 						Head: &githubv3.PullRequestBranch{
-							SHA: githubv3.Ptr("test-head-sha"),
+							SHA: new("test-head-sha"),
 						},
-						MergeableState: githubv3.Ptr("clean"),
+						MergeableState: new("clean"),
 					},
 				}, &githubv3.Response{
 					NextPage: 0,
@@ -800,38 +800,38 @@ func TestGithub_FindPullRequestByLabel(t *testing.T) {
 					{
 						Labels: []*githubv3.Label{
 							{
-								Name:        githubv3.Ptr("label"),
-								Description: githubv3.Ptr("description"),
+								Name:        "label",
+								Description: new("description"),
 							},
 						},
-						ID:     githubv3.Ptr(int64(10)),
-						Number: githubv3.Ptr(10),
-						Title:  githubv3.Ptr("test-title"),
+						ID:     new(int64(10)),
+						Number: new(10),
+						Title:  new("test-title"),
 						CreatedAt: &githubv3.Timestamp{
 							Time: time.Date(2025, 2, 1, 12, 0, 0, 0, time.UTC),
 						},
 						Head: &githubv3.PullRequestBranch{
-							SHA: githubv3.Ptr("test-head-sha"),
+							SHA: new("test-head-sha"),
 						},
-						MergeableState: githubv3.Ptr("clean"),
+						MergeableState: new("clean"),
 					},
 					{
 						Labels: []*githubv3.Label{
 							{
-								Name:        githubv3.Ptr("test-label"),
-								Description: githubv3.Ptr("test-description"),
+								Name:        "test-label",
+								Description: new("test-description"),
 							},
 						},
-						ID:     githubv3.Ptr(int64(100)),
-						Number: githubv3.Ptr(100),
-						Title:  githubv3.Ptr("test-title"),
+						ID:     new(int64(100)),
+						Number: new(100),
+						Title:  new("test-title"),
 						CreatedAt: &githubv3.Timestamp{
 							Time: time.Date(2025, 2, 1, 12, 0, 0, 0, time.UTC),
 						},
 						Head: &githubv3.PullRequestBranch{
-							SHA: githubv3.Ptr("test-head-sha"),
+							SHA: new("test-head-sha"),
 						},
-						MergeableState: githubv3.Ptr("clean"),
+						MergeableState: new("clean"),
 					},
 				}, &githubv3.Response{
 					NextPage: 0,
@@ -871,20 +871,20 @@ func TestGithub_FindPullRequestByLabel(t *testing.T) {
 					{
 						Labels: []*githubv3.Label{
 							{
-								Name:        githubv3.Ptr("label"),
-								Description: githubv3.Ptr("description"),
+								Name:        "label",
+								Description: new("description"),
 							},
 						},
-						ID:     githubv3.Ptr(int64(10)),
-						Number: githubv3.Ptr(10),
-						Title:  githubv3.Ptr("test-title"),
+						ID:     new(int64(10)),
+						Number: new(10),
+						Title:  new("test-title"),
 						CreatedAt: &githubv3.Timestamp{
 							Time: time.Date(2025, 2, 1, 12, 0, 0, 0, time.UTC),
 						},
 						Head: &githubv3.PullRequestBranch{
-							SHA: githubv3.Ptr("test-head-sha"),
+							SHA: new("test-head-sha"),
 						},
-						MergeableState: githubv3.Ptr("clean"),
+						MergeableState: new("clean"),
 					},
 				}, &githubv3.Response{
 					NextPage: 100,
@@ -901,20 +901,20 @@ func TestGithub_FindPullRequestByLabel(t *testing.T) {
 					{
 						Labels: []*githubv3.Label{
 							{
-								Name:        githubv3.Ptr("test-label"),
-								Description: githubv3.Ptr("test-description"),
+								Name:        "test-label",
+								Description: new("test-description"),
 							},
 						},
-						ID:     githubv3.Ptr(int64(100)),
-						Number: githubv3.Ptr(100),
-						Title:  githubv3.Ptr("test-title"),
+						ID:     new(int64(100)),
+						Number: new(100),
+						Title:  new("test-title"),
 						CreatedAt: &githubv3.Timestamp{
 							Time: time.Date(2025, 2, 1, 12, 0, 0, 0, time.UTC),
 						},
 						Head: &githubv3.PullRequestBranch{
-							SHA: githubv3.Ptr("test-head-sha"),
+							SHA: new("test-head-sha"),
 						},
-						MergeableState: githubv3.Ptr("clean"),
+						MergeableState: new("clean"),
 					},
 				}, &githubv3.Response{
 					NextPage: 0,
@@ -954,20 +954,20 @@ func TestGithub_FindPullRequestByLabel(t *testing.T) {
 					{
 						Labels: []*githubv3.Label{
 							{
-								Name:        githubv3.Ptr("label"),
-								Description: githubv3.Ptr("description"),
+								Name:        "label",
+								Description: new("description"),
 							},
 						},
-						ID:     githubv3.Ptr(int64(10)),
-						Number: githubv3.Ptr(10),
-						Title:  githubv3.Ptr("test-title"),
+						ID:     new(int64(10)),
+						Number: new(10),
+						Title:  new("test-title"),
 						CreatedAt: &githubv3.Timestamp{
 							Time: time.Date(2025, 2, 1, 12, 0, 0, 0, time.UTC),
 						},
 						Head: &githubv3.PullRequestBranch{
-							SHA: githubv3.Ptr("test-head-sha"),
+							SHA: new("test-head-sha"),
 						},
-						MergeableState: githubv3.Ptr("clean"),
+						MergeableState: new("clean"),
 					},
 				}, &githubv3.Response{
 					NextPage: 0,
@@ -1089,8 +1089,8 @@ func TestGithub_ListFiles(t *testing.T) {
 					PerPage: 100,
 				}).Return([]*githubv3.CommitFile{
 					{
-						Status:           githubv3.Ptr("created"),
-						Filename:         githubv3.Ptr("test1.tf"),
+						Status:           new("created"),
+						Filename:         new("test1.tf"),
 						PreviousFilename: nil,
 					},
 				}, &githubv3.Response{
@@ -1101,9 +1101,9 @@ func TestGithub_ListFiles(t *testing.T) {
 					PerPage: 100,
 				}).Return([]*githubv3.CommitFile{
 					{
-						Status:           githubv3.Ptr("renamed"),
-						Filename:         githubv3.Ptr("test2.tf"),
-						PreviousFilename: githubv3.Ptr("test.tf"),
+						Status:           new("renamed"),
+						Filename:         new("test2.tf"),
+						PreviousFilename: new("test.tf"),
 					},
 				}, &githubv3.Response{}, nil)
 			},
@@ -1171,11 +1171,11 @@ func TestGithub_CreateCommitStatus(t *testing.T) {
 				},
 			},
 			prepare: func(ctx context.Context, m *mock, t *testing.T) {
-				m.repositories.EXPECT().CreateStatus(ctx, "test-owner", "test-repo", "test-sha", &githubv3.RepoStatus{
-					State:       githubv3.Ptr("pending"),
-					TargetURL:   githubv3.Ptr("test-target-url"),
-					Description: githubv3.Ptr("test-description"),
-					Context:     githubv3.Ptr("test-context"),
+				m.repositories.EXPECT().CreateStatus(ctx, "test-owner", "test-repo", "test-sha", githubv3.RepoStatus{
+					State:       new("pending"),
+					TargetURL:   new("test-target-url"),
+					Description: new("test-description"),
+					Context:     new("test-context"),
 				}).Return(&githubv3.RepoStatus{}, &githubv3.Response{}, nil)
 			},
 			expectErr: nil,
@@ -1192,11 +1192,11 @@ func TestGithub_CreateCommitStatus(t *testing.T) {
 				},
 			},
 			prepare: func(ctx context.Context, m *mock, t *testing.T) {
-				m.repositories.EXPECT().CreateStatus(ctx, "test-owner", "test-repo", "test-sha", &githubv3.RepoStatus{
-					State:       githubv3.Ptr("pending"),
-					TargetURL:   githubv3.Ptr("test-target-url"),
-					Description: githubv3.Ptr("test-description"),
-					Context:     githubv3.Ptr("test-context"),
+				m.repositories.EXPECT().CreateStatus(ctx, "test-owner", "test-repo", "test-sha", githubv3.RepoStatus{
+					State:       new("pending"),
+					TargetURL:   new("test-target-url"),
+					Description: new("test-description"),
+					Context:     new("test-context"),
 				}).Return(nil, nil, assert.AnError)
 			},
 			expectErr: assert.AnError,
@@ -1236,18 +1236,18 @@ func TestGithub_GetPullRequest(t *testing.T) {
 			},
 			prepare: func(ctx context.Context, m *mock, t *testing.T) {
 				m.pullRequest.EXPECT().Get(ctx, "test-owner", "test-repo", 1).Return(&githubv3.PullRequest{
-					ID:        githubv3.Ptr(int64(1)),
-					Number:    githubv3.Ptr(1),
-					Title:     githubv3.Ptr("title"),
+					ID:        new(int64(1)),
+					Number:    new(1),
+					Title:     new("title"),
 					CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC)},
 					Head: &githubv3.PullRequestBranch{
-						SHA: githubv3.Ptr("sha"),
+						SHA: new("sha"),
 					},
-					MergeableState: githubv3.Ptr("unstable"),
+					MergeableState: new("unstable"),
 					Labels: []*githubv3.Label{
 						{
-							Name:        githubv3.Ptr("label"),
-							Description: githubv3.Ptr("description"),
+							Name:        "label",
+							Description: new("description"),
 						},
 					},
 				}, &githubv3.Response{
@@ -1342,18 +1342,18 @@ func TestGithub_MultiGetArtifactsByNames(t *testing.T) {
 				}).Return(&githubv3.ArtifactList{
 					Artifacts: []*githubv3.Artifact{
 						{
-							ID:        githubv3.Ptr(int64(1)),
-							Name:      githubv3.Ptr("hoge.tfplan"),
+							ID:        new(int64(1)),
+							Name:      new("hoge.tfplan"),
 							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC)},
 						},
 						{
-							ID:        githubv3.Ptr(int64(10)),
-							Name:      githubv3.Ptr("test.tfplan"),
+							ID:        new(int64(10)),
+							Name:      new("test.tfplan"),
 							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 12, 10, 0, 0, 0, time.UTC)},
 						},
 						{
-							ID:        githubv3.Ptr(int64(20)),
-							Name:      githubv3.Ptr("test.tfplan"),
+							ID:        new(int64(20)),
+							Name:      new("test.tfplan"),
 							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC)},
 						},
 					},
@@ -1384,13 +1384,13 @@ func TestGithub_MultiGetArtifactsByNames(t *testing.T) {
 				}).Return(&githubv3.ArtifactList{
 					Artifacts: []*githubv3.Artifact{
 						{
-							ID:        githubv3.Ptr(int64(1)),
-							Name:      githubv3.Ptr("hoge.tfplan"),
+							ID:        new(int64(1)),
+							Name:      new("hoge.tfplan"),
 							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC)},
 						},
 						{
-							ID:        githubv3.Ptr(int64(10)),
-							Name:      githubv3.Ptr("test.tfplan"),
+							ID:        new(int64(10)),
+							Name:      new("test.tfplan"),
 							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 12, 10, 0, 0, 0, time.UTC)},
 						},
 					},
@@ -1405,8 +1405,8 @@ func TestGithub_MultiGetArtifactsByNames(t *testing.T) {
 				}).Return(&githubv3.ArtifactList{
 					Artifacts: []*githubv3.Artifact{
 						{
-							ID:        githubv3.Ptr(int64(20)),
-							Name:      githubv3.Ptr("test.tfplan"),
+							ID:        new(int64(20)),
+							Name:      new("test.tfplan"),
 							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC)},
 						},
 					},
@@ -1569,18 +1569,18 @@ func TestGithub_DeleteArtifactsByNames(t *testing.T) {
 				}).Return(&githubv3.ArtifactList{
 					Artifacts: []*githubv3.Artifact{
 						{
-							ID:        githubv3.Ptr(int64(1)),
-							Name:      githubv3.Ptr("hoge.tfplan"),
+							ID:        new(int64(1)),
+							Name:      new("hoge.tfplan"),
 							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC)},
 						},
 						{
-							ID:        githubv3.Ptr(int64(10)),
-							Name:      githubv3.Ptr("test.tfplan"),
+							ID:        new(int64(10)),
+							Name:      new("test.tfplan"),
 							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 12, 10, 0, 0, 0, time.UTC)},
 						},
 						{
-							ID:        githubv3.Ptr(int64(20)),
-							Name:      githubv3.Ptr("test.tfplan"),
+							ID:        new(int64(20)),
+							Name:      new("test.tfplan"),
 							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC)},
 						},
 					},
@@ -1604,13 +1604,13 @@ func TestGithub_DeleteArtifactsByNames(t *testing.T) {
 				}).Return(&githubv3.ArtifactList{
 					Artifacts: []*githubv3.Artifact{
 						{
-							ID:        githubv3.Ptr(int64(1)),
-							Name:      githubv3.Ptr("hoge.tfplan"),
+							ID:        new(int64(1)),
+							Name:      new("hoge.tfplan"),
 							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC)},
 						},
 						{
-							ID:        githubv3.Ptr(int64(10)),
-							Name:      githubv3.Ptr("test.tfplan"),
+							ID:        new(int64(10)),
+							Name:      new("test.tfplan"),
 							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 12, 10, 0, 0, 0, time.UTC)},
 						},
 					},
@@ -1626,8 +1626,8 @@ func TestGithub_DeleteArtifactsByNames(t *testing.T) {
 				}).Return(&githubv3.ArtifactList{
 					Artifacts: []*githubv3.Artifact{
 						{
-							ID:        githubv3.Ptr(int64(20)),
-							Name:      githubv3.Ptr("test.tfplan"),
+							ID:        new(int64(20)),
+							Name:      new("test.tfplan"),
 							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC)},
 						},
 					},
