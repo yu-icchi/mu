@@ -1,39 +1,59 @@
+version: "2"
 run:
-  timeout: 10m
   tests: false
-
-issues:
-  max-issues-per-linter: 0
-  max-same-issues: 0
-  exclude-rules:
-    - path: _test\.go
-      linters:
-        - gocyclo
-        - errcheck
-        - dupl
-        - gosec
-    - linters:
-        - lll
-      source: "^//go:generate "
-
-output:
-  sort-results: true
-
 linters:
-  disable-all: true
+  default: none
   enable:
+    - err113
     - errcheck
     - gochecknoinits
-    - gofmt
     - gosec
-    - gosimple
     - govet
     - ineffassign
     - misspell
     - revive
     - staticcheck
     - testifylint
-    - typecheck
     - unconvert
     - unused
-    - err113
+  settings:
+    staticcheck:
+      # Keep the v1 scope: staticcheck (SA) and gosimple (S1).
+      # v2 merged stylecheck (ST) and quickfix (QF) into staticcheck; they were not enabled in v1.
+      checks:
+        - all
+        - -ST*
+        - -QF*
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      - linters:
+          - dupl
+          - errcheck
+          - gocyclo
+          - gosec
+        path: _test\.go
+      - linters:
+          - lll
+        source: '^//go:generate '
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+formatters:
+  enable:
+    - gofmt
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
