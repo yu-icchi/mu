@@ -73,13 +73,25 @@ type Project struct {
 	LockLabelColor string     `yaml:"lock_label_color"`
 }
 
+// HasModifiedFiles reports whether any of files is inside the project directory,
+// including its subdirectories. files are slash-separated paths relative to the
+// repository root, as returned by GitHub.
 func (p *Project) HasModifiedFiles(files []string) bool {
+	dir := path.Clean(p.Dir)
 	for _, file := range files {
-		if strings.HasPrefix(filepath.Dir(file), p.Dir) {
+		if isInDir(dir, path.Clean(file)) {
 			return true
 		}
 	}
 	return false
+}
+
+// isInDir compares whole path elements, so that "test/aws" does not contain "test/aws-prod/main.tf".
+func isInDir(dir, file string) bool {
+	if dir == "." {
+		return true
+	}
+	return strings.HasPrefix(file, dir+"/")
 }
 
 type Projects []*Project

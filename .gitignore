@@ -31,3 +31,4 @@ bin
 plan.tfstate
 test.tfplan
 pkg/artifact/testdata/action.yaml
+pkg/app/testdata/*.tfplan.zip

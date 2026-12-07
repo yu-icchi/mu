@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,6 +69,10 @@ func (a *App) tfApply(
 	if err != nil {
 		return nil, err
 	}
+	// The plan file may contain sensitive values, so remove both the downloaded archive
+	// and the extracted plan file once this apply finishes, whatever the outcome.
+	defer a.removeFile(planFilePath)
+	defer a.removeFile(filepath.Join(projectCfg.Dir, filename))
 	if err := a.archiver.Decompress(projectCfg.Dir, planFilePath); err != nil {
 		return nil, err
 	}
@@ -135,19 +141,31 @@ func (a *App) tfApply(
 	}, nil
 }
 
-func (a *App) downloadPlanFile(ctx context.Context, dir, filename string, artifactID int64) (string, error) {
+func (a *App) downloadPlanFile(ctx context.Context, dir, filename string, artifactID int64) (_ string, err error) {
 	path := filepath.Join(dir, filename+".zip")
 	artifactFile, err := os.Create(path)
 	if err != nil {
 		return "", err
 	}
 	defer func() {
-		_ = artifactFile.Close()
+		if cerr := artifactFile.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+		// Do not leave a partially written archive behind.
+		if err != nil {
+			a.removeFile(path)
+		}
 	}()
 	if err := a.github.DownloadArtifact(ctx, artifactID, artifactFile); err != nil {
 		return "", err
 	}
 	return path, nil
+}
+
+func (a *App) removeFile(path string) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		a.logger.Warn("failed to remove file", log.String("path", path), log.Error(err))
+	}
 }
 
 func (a *App) hideApplyResultComments(ctx context.Context, prNum int) error {
