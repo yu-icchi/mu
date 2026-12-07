@@ -8,6 +8,11 @@ import (
 	"strings"
 )
 
+var (
+	errInvalidStateCommand    = errors.New("invalid state command")
+	errInvalidStateSubcommand = errors.New("invalid state sub")
+)
+
 type StateRm struct {
 	Project   string
 	Workspace string
@@ -45,12 +50,12 @@ func parseStateCommand(args []string) (*StateRm, error) {
 	}
 	arr := flagSet.Args()
 	if len(arr) < 2 {
-		return nil, errors.New("invalid state command")
+		return nil, errInvalidStateCommand
 	}
 	switch strings.ToLower(arr[0]) {
 	case "rm":
 	default:
-		return nil, errors.New("invalid state sub")
+		return nil, errInvalidStateSubcommand
 	}
 	state.Addresses = arr[1:]
 	flagSet = flag.NewFlagSet("opts", flag.ContinueOnError)

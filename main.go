@@ -20,7 +20,7 @@ var (
 )
 
 func main() {
-	_, _ = fmt.Fprintln(os.Stdout, fmt.Sprintf("mu (version=%s, commit=%s, date=%s)", version, commit, date)) // nolint: gosimple
+	_, _ = fmt.Fprintf(os.Stdout, "mu (version=%s, commit=%s, date=%s)\n", version, commit, date)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()

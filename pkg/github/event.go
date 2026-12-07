@@ -52,6 +52,7 @@ func (g *github) Event() (Event, error) {
 		return nil, errUnsupportedEventType
 	}
 
+	// #nosec G703 -- path comes from GITHUB_EVENT_PATH, which the Actions runner sets.
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
