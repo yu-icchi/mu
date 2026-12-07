@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 3
     permissions:
       contents: write
+    outputs:
+      version: ${{ steps.get_version.outputs.version }}
     steps:
       - name: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,3 +81,74 @@ jobs:
           files: ./bin/mu_Linux_x86_64.tar.gz,./bin/mu_Linux_arm64.tar.gz
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Opens a pull request that points action.yaml at the new mu release.
+  # Requires "Allow GitHub Actions to create and approve pull requests" in the repository settings.
+  update-action-version:
+    needs: release
+    runs-on: ubuntu-22.04
+    timeout-minutes: 3
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - name: update action.yaml
+        id: bump
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          echo "changed=false" >> "$GITHUB_OUTPUT"
+          # Prereleases and other non vX.Y.Z tags never become the action's default.
+          if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::notice::skip: ${VERSION} is not a vX.Y.Z release"
+            exit 0
+          fi
+          pattern='^( +VERSION: )"(v[0-9]+\.[0-9]+\.[0-9]+)"$'
+          count=$(grep -cE "$pattern" action.yaml || true)
+          if [ "$count" -ne 1 ]; then
+            echo "::error::expected exactly one VERSION line in action.yaml, found ${count}"
+            exit 1
+          fi
+          current=$(sed -nE "s/${pattern}/\2/p" action.yaml)
+          if [ "$current" = "$VERSION" ]; then
+            echo "::notice::skip: action.yaml already uses ${VERSION}"
+            exit 0
+          fi
+          # Never move the action back to an older mu release.
+          newest=$(printf '%s\n%s\n' "${current#v}" "${VERSION#v}" | sort -V | tail -n 1)
+          if [ "$newest" != "${VERSION#v}" ]; then
+            echo "::notice::skip: action.yaml uses ${current}, which is newer than ${VERSION}"
+            exit 0
+          fi
+          sed -i -E "s/${pattern}/\1\"${VERSION}\"/" action.yaml
+          git diff -- action.yaml
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      - name: create pull request
+        if: steps.bump.outputs.changed == 'true' && (github.event_name == 'push' || !inputs.dry_run)
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          branch="chore/bump-mu-${VERSION#v}"
+          if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+            echo "::error::branch ${branch} already exists"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "chore: Update mu version to ${VERSION}"
+          git push origin "$branch"
+          release_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/mu%2F${VERSION}"
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          gh pr create --base main --head "$branch" \
+            --title "chore: Update mu version to ${VERSION}" \
+            --body "Points \`action.yaml\` at the mu release [${VERSION}](${release_url}).
+
+          Opened by the [release workflow](${run_url}). CI does not start automatically on pull requests opened by GitHub Actions."
