@@ -3,6 +3,21 @@ on:
   push:
     tags:
       - "mu/v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. v0.0.9. Creates the mu/<version> tag on the latest commit of main."
+        required: true
+        type: string
+      dry_run:
+        description: "Only build the binaries; do not create the tag or the release."
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-mu
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -19,19 +34,48 @@ jobs:
           go-version-file: go.mod
       - name: get version
         id: get_version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          VERSION=${GITHUB_REF#refs/tags/mu/}
-          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            VERSION="$INPUT_VERSION"
+            if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::invalid version: '${VERSION}' (expected vX.Y.Z, e.g. v0.0.9)"
+              exit 1
+            fi
+          else
+            VERSION="${GITHUB_REF#refs/tags/mu/}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+      - name: check release target
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          VERSION: ${{ steps.get_version.outputs.version }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::manual releases must run on main, not ${GITHUB_REF}"
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/mu/${VERSION}" > /dev/null; then
+            echo "::error::tag mu/${VERSION} already exists"
+            exit 1
+          fi
       - name: build
+        env:
+          VERSION: ${{ steps.get_version.outputs.version }}
         run: |
-          VERSION=${{ steps.get_version.outputs.version }}
           DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           make build-linux-x86_64 VERSION=$VERSION COMMIT=$GITHUB_SHA DATE=$DATE
           make build-linux-arm64 VERSION=$VERSION COMMIT=$GITHUB_SHA DATE=$DATE
       - name: Create GitHub Release
+        if: github.event_name == 'push' || !inputs.dry_run
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           name: "mu: ${{ steps.get_version.outputs.version }}"
+          # On workflow_dispatch the tag does not exist yet, so it is created on the commit being built.
+          tag_name: mu/${{ steps.get_version.outputs.version }}
+          target_commitish: ${{ github.sha }}
           files: ./bin/mu_Linux_x86_64.tar.gz,./bin/mu_Linux_arm64.tar.gz
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
