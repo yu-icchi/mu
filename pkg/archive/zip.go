@@ -6,10 +6,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 var errIllegalFilePath = errors.New("illegal file path")
+
+// dirPerm is the mode for directories created while decompressing.
+const dirPerm = 0o750
 
 type zipArchiver struct{}
 
@@ -43,19 +45,23 @@ func (z *zipArchiver) unzip(dest string, src *zip.File) error {
 		_ = r.Close()
 	}()
 
-	path := filepath.Join(dest, src.Name) // #nosec G305
-	if !strings.HasPrefix(path, filepath.Clean(dest)+string(os.PathSeparator)) {
+	// Reject absolute paths and entries that escape dest (e.g. "../x") lexically,
+	// so that dest itself may be "." or any other relative path.
+	if !filepath.IsLocal(src.Name) {
 		return errIllegalFilePath
 	}
+	path := filepath.Join(dest, src.Name) // #nosec G305 -- src.Name is validated by filepath.IsLocal
 
+	// Directories get a fixed mode instead of the entry's mode: a file mode such as 0644
+	// lacks the execute bit, which would make it impossible to create files inside.
 	if src.FileInfo().IsDir() {
-		if err := os.MkdirAll(path, src.Mode()); err != nil {
+		if err := os.MkdirAll(path, dirPerm); err != nil {
 			return err
 		}
 		return nil
 	}
 
-	if err := os.MkdirAll(filepath.Dir(path), src.Mode()); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), dirPerm); err != nil {
 		return err
 	}
 

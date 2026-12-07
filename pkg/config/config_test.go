@@ -164,6 +164,78 @@ func TestConfig_Validate(t *testing.T) {
 	}
 }
 
+func TestProject_HasModifiedFiles(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		dir    string
+		files  []string
+		expect bool
+	}{
+		{
+			name:   "file in project dir",
+			dir:    "test/aws",
+			files:  []string{"test/aws/main.tf"},
+			expect: true,
+		},
+		{
+			name:   "file in subdirectory",
+			dir:    "test/aws",
+			files:  []string{"test/aws/modules/vpc/main.tf"},
+			expect: true,
+		},
+		{
+			name:   "sibling dir sharing the prefix",
+			dir:    "test/aws",
+			files:  []string{"test/aws-prod/main.tf"},
+			expect: false,
+		},
+		{
+			name:   "file in parent dir",
+			dir:    "test/aws",
+			files:  []string{"test/main.tf", "README.md"},
+			expect: false,
+		},
+		{
+			name:   "one of several files matches",
+			dir:    "test/aws",
+			files:  []string{"README.md", "test/aws/main.tf"},
+			expect: true,
+		},
+		{
+			name:   "dir not cleaned",
+			dir:    "./test/aws/",
+			files:  []string{"test/aws/main.tf"},
+			expect: true,
+		},
+		{
+			name:   "root dir: file at root",
+			dir:    ".",
+			files:  []string{"main.tf"},
+			expect: true,
+		},
+		{
+			name:   "root dir: file in subdirectory",
+			dir:    ".",
+			files:  []string{"modules/vpc/main.tf"},
+			expect: true,
+		},
+		{
+			name:   "no modified files",
+			dir:    ".",
+			files:  nil,
+			expect: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p := &Project{Dir: tt.dir}
+			assert.Equal(t, tt.expect, p.HasModifiedFiles(tt.files))
+		})
+	}
+}
+
 func TestPlan_HasMatchedPaths(t *testing.T) {
 	t.Parallel()
 	type args struct {

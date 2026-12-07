@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,12 +18,28 @@ import (
 	"github.com/yu-icchi/mu/pkg/terraform"
 )
 
+const testPlanFilename = "test_default_1.tfplan"
+
+// fakeDecompress stands in for archive.Decompress: it checks that the plan archive was
+// downloaded and writes the plan file into dest as the real archiver would, then returns err.
+func fakeDecompress(t *testing.T, err error) func(dest, src string) error {
+	t.Helper()
+	return func(dest, src string) error {
+		assert.FileExists(t, src)
+		if werr := os.WriteFile(filepath.Join(dest, testPlanFilename), []byte("plan data"), 0o600); werr != nil {
+			return werr
+		}
+		return err
+	}
+}
+
 func TestApp_tfApply(t *testing.T) {
 	t.Setenv("GITHUB_REPOSITORY", "test/mu")
 	t.Setenv("GITHUB_RUN_ID", "test-run-id")
+	// Dir is set per subtest to its own temporary directory, because apply downloads and
+	// extracts the plan file there.
 	project := &config.Project{
 		Name:      "test",
-		Dir:       "./testdata",
 		Workspace: "default",
 		Terraform: &config.Terraform{
 			Version: "1.9.1",
@@ -45,7 +63,7 @@ func TestApp_tfApply(t *testing.T) {
 	tests := []struct {
 		name      string
 		args      args
-		prepare   prepare
+		prepare   func(ctx context.Context, m *mock, t *testing.T, dir string)
 		expect    *outputApply
 		expectErr error
 	}{
@@ -62,7 +80,7 @@ func TestApp_tfApply(t *testing.T) {
 				},
 				reviews: github.Reviews{},
 			},
-			prepare: func(ctx context.Context, m *mock, t *testing.T) {
+			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
 				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
 				src := "mu/apply: test"
 				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(&github.PullRequest{
@@ -86,7 +104,7 @@ func TestApp_tfApply(t *testing.T) {
 						_, err := io.Copy(file, strings.NewReader("plan data"))
 						return err
 					})
-				m.archive.EXPECT().Decompress("./testdata", "testdata/test_default_1.tfplan.zip").Return(nil)
+				m.archive.EXPECT().Decompress(dir, filepath.Join(dir, testPlanFilename+".zip")).DoAndReturn(fakeDecompress(t, nil))
 				m.terraform.EXPECT().Setup(ctx).Return(nil)
 				m.terraform.EXPECT().CompareVersion(ctx, "1.9.1").Return(nil)
 				m.terraform.EXPECT().SwitchWorkspace(ctx, "default").Return(nil)
@@ -150,7 +168,7 @@ func TestApp_tfApply(t *testing.T) {
 				},
 				reviews: github.Reviews{},
 			},
-			prepare: func(ctx context.Context, m *mock, t *testing.T) {
+			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
 				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
 				src := "mu/apply: test"
 				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(&github.PullRequest{
@@ -174,7 +192,7 @@ func TestApp_tfApply(t *testing.T) {
 						_, err := io.Copy(file, strings.NewReader("plan data"))
 						return err
 					})
-				m.archive.EXPECT().Decompress("./testdata", "testdata/test_default_1.tfplan.zip").Return(nil)
+				m.archive.EXPECT().Decompress(dir, filepath.Join(dir, testPlanFilename+".zip")).DoAndReturn(fakeDecompress(t, nil))
 				m.terraform.EXPECT().Setup(ctx).Return(nil)
 				m.terraform.EXPECT().CompareVersion(ctx, "1.9.1").Return(nil)
 				m.terraform.EXPECT().SwitchWorkspace(ctx, "default").Return(nil)
@@ -216,7 +234,7 @@ func TestApp_tfApply(t *testing.T) {
 				},
 				reviews: github.Reviews{},
 			},
-			prepare: func(ctx context.Context, m *mock, t *testing.T) {
+			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
 				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
 				src := "mu/apply: test"
 				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(&github.PullRequest{
@@ -240,7 +258,7 @@ func TestApp_tfApply(t *testing.T) {
 						_, err := io.Copy(file, strings.NewReader("plan data"))
 						return err
 					})
-				m.archive.EXPECT().Decompress("./testdata", "testdata/test_default_1.tfplan.zip").Return(nil)
+				m.archive.EXPECT().Decompress(dir, filepath.Join(dir, testPlanFilename+".zip")).DoAndReturn(fakeDecompress(t, nil))
 				m.terraform.EXPECT().Setup(ctx).Return(nil)
 				m.terraform.EXPECT().CompareVersion(ctx, "1.9.1").Return(nil)
 				m.terraform.EXPECT().SwitchWorkspace(ctx, "default").Return(nil)
@@ -301,7 +319,7 @@ func TestApp_tfApply(t *testing.T) {
 				},
 				reviews: github.Reviews{},
 			},
-			prepare: func(ctx context.Context, m *mock, t *testing.T) {
+			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
 				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
 				src := "mu/apply: test"
 				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(nil, assert.AnError)
@@ -328,7 +346,7 @@ func TestApp_tfApply(t *testing.T) {
 				},
 				reviews: github.Reviews{},
 			},
-			prepare: func(ctx context.Context, m *mock, t *testing.T) {
+			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
 				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
 				src := "mu/apply: test"
 				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(&github.PullRequest{
@@ -370,7 +388,7 @@ func TestApp_tfApply(t *testing.T) {
 				},
 				reviews: github.Reviews{},
 			},
-			prepare: func(ctx context.Context, m *mock, t *testing.T) {
+			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
 				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
 				src := "mu/apply: test"
 				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(&github.PullRequest{
@@ -418,7 +436,7 @@ func TestApp_tfApply(t *testing.T) {
 				},
 				reviews: github.Reviews{},
 			},
-			prepare: func(ctx context.Context, m *mock, t *testing.T) {
+			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
 				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
 				src := "mu/apply: test"
 				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(&github.PullRequest{
@@ -442,7 +460,7 @@ func TestApp_tfApply(t *testing.T) {
 						_, err := io.Copy(file, strings.NewReader("plan data"))
 						return err
 					})
-				m.archive.EXPECT().Decompress("./testdata", "testdata/test_default_1.tfplan.zip").Return(assert.AnError)
+				m.archive.EXPECT().Decompress(dir, filepath.Join(dir, testPlanFilename+".zip")).DoAndReturn(fakeDecompress(t, assert.AnError))
 				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
 					Sha:       "test-sha",
 					Status:    github.FailureStatus,
@@ -466,7 +484,7 @@ func TestApp_tfApply(t *testing.T) {
 				},
 				reviews: github.Reviews{},
 			},
-			prepare: func(ctx context.Context, m *mock, t *testing.T) {
+			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
 				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
 				src := "mu/apply: test"
 				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(&github.PullRequest{
@@ -490,7 +508,7 @@ func TestApp_tfApply(t *testing.T) {
 						_, err := io.Copy(file, strings.NewReader("plan data"))
 						return err
 					})
-				m.archive.EXPECT().Decompress("./testdata", "testdata/test_default_1.tfplan.zip").Return(nil)
+				m.archive.EXPECT().Decompress(dir, filepath.Join(dir, testPlanFilename+".zip")).DoAndReturn(fakeDecompress(t, nil))
 				m.terraform.EXPECT().Setup(ctx).Return(assert.AnError)
 				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
 					Sha:       "test-sha",
@@ -515,7 +533,7 @@ func TestApp_tfApply(t *testing.T) {
 				},
 				reviews: github.Reviews{},
 			},
-			prepare: func(ctx context.Context, m *mock, t *testing.T) {
+			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
 				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
 				src := "mu/apply: test"
 				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(&github.PullRequest{
@@ -539,7 +557,7 @@ func TestApp_tfApply(t *testing.T) {
 						_, err := io.Copy(file, strings.NewReader("plan data"))
 						return err
 					})
-				m.archive.EXPECT().Decompress("./testdata", "testdata/test_default_1.tfplan.zip").Return(nil)
+				m.archive.EXPECT().Decompress(dir, filepath.Join(dir, testPlanFilename+".zip")).DoAndReturn(fakeDecompress(t, nil))
 				m.terraform.EXPECT().Setup(ctx).Return(nil)
 				m.terraform.EXPECT().CompareVersion(ctx, "1.9.1").Return(assert.AnError)
 				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
@@ -565,7 +583,7 @@ func TestApp_tfApply(t *testing.T) {
 				},
 				reviews: github.Reviews{},
 			},
-			prepare: func(ctx context.Context, m *mock, t *testing.T) {
+			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
 				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
 				src := "mu/apply: test"
 				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
@@ -589,7 +607,7 @@ func TestApp_tfApply(t *testing.T) {
 						_, err := io.Copy(file, strings.NewReader("plan data"))
 						return err
 					})
-				m.archive.EXPECT().Decompress("./testdata", "testdata/test_default_1.tfplan.zip").Return(nil)
+				m.archive.EXPECT().Decompress(dir, filepath.Join(dir, testPlanFilename+".zip")).DoAndReturn(fakeDecompress(t, nil))
 				m.terraform.EXPECT().Setup(ctx).Return(nil)
 				m.terraform.EXPECT().CompareVersion(ctx, "1.9.1").Return(nil)
 				m.terraform.EXPECT().SwitchWorkspace(ctx, "default").Return(assert.AnError)
@@ -616,7 +634,7 @@ func TestApp_tfApply(t *testing.T) {
 				},
 				reviews: github.Reviews{},
 			},
-			prepare: func(ctx context.Context, m *mock, t *testing.T) {
+			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
 				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
 				src := "mu/apply: test"
 				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(&github.PullRequest{
@@ -640,7 +658,7 @@ func TestApp_tfApply(t *testing.T) {
 						_, err := io.Copy(file, strings.NewReader("plan data"))
 						return err
 					})
-				m.archive.EXPECT().Decompress("./testdata", "testdata/test_default_1.tfplan.zip").Return(nil)
+				m.archive.EXPECT().Decompress(dir, filepath.Join(dir, testPlanFilename+".zip")).DoAndReturn(fakeDecompress(t, nil))
 				m.terraform.EXPECT().Setup(ctx).Return(nil)
 				m.terraform.EXPECT().CompareVersion(ctx, "1.9.1").Return(nil)
 				m.terraform.EXPECT().SwitchWorkspace(ctx, "default").Return(nil)
@@ -677,7 +695,7 @@ func TestApp_tfApply(t *testing.T) {
 				},
 				reviews: github.Reviews{},
 			},
-			prepare: func(ctx context.Context, m *mock, t *testing.T) {
+			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
 				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
 				src := "mu/apply: test"
 				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
@@ -701,7 +719,7 @@ func TestApp_tfApply(t *testing.T) {
 						_, err := io.Copy(file, strings.NewReader("plan data"))
 						return err
 					})
-				m.archive.EXPECT().Decompress("./testdata", "testdata/test_default_1.tfplan.zip").Return(nil)
+				m.archive.EXPECT().Decompress(dir, filepath.Join(dir, testPlanFilename+".zip")).DoAndReturn(fakeDecompress(t, nil))
 				m.terraform.EXPECT().Setup(ctx).Return(nil)
 				m.terraform.EXPECT().CompareVersion(ctx, "1.9.1").Return(nil)
 				m.terraform.EXPECT().SwitchWorkspace(ctx, "default").Return(nil)
@@ -745,7 +763,7 @@ func TestApp_tfApply(t *testing.T) {
 				artifact: nil,
 				reviews:  github.Reviews{},
 			},
-			prepare: func(ctx context.Context, m *mock, t *testing.T) {
+			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
 				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
 				src := "mu/apply: test"
 				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(&github.PullRequest{
@@ -785,7 +803,7 @@ func TestApp_tfApply(t *testing.T) {
 				artifact: nil,
 				reviews:  github.Reviews{},
 			},
-			prepare: func(ctx context.Context, m *mock, t *testing.T) {
+			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
 				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
 				src := "mu/apply: test"
 				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(&github.PullRequest{
@@ -828,7 +846,7 @@ func TestApp_tfApply(t *testing.T) {
 				},
 				reviews: github.Reviews{},
 			},
-			prepare: func(ctx context.Context, m *mock, t *testing.T) {
+			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
 				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
 				src := "mu/apply: test"
 				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(&github.PullRequest{
@@ -852,7 +870,7 @@ func TestApp_tfApply(t *testing.T) {
 						_, err := io.Copy(file, strings.NewReader("plan data"))
 						return err
 					})
-				m.archive.EXPECT().Decompress("./testdata", "testdata/test_default_1.tfplan.zip").Return(nil)
+				m.archive.EXPECT().Decompress(dir, filepath.Join(dir, testPlanFilename+".zip")).DoAndReturn(fakeDecompress(t, nil))
 				m.terraform.EXPECT().Setup(ctx).Return(nil)
 				m.terraform.EXPECT().CompareVersion(ctx, "1.9.1").Return(nil)
 				m.terraform.EXPECT().SwitchWorkspace(ctx, "default").Return(nil)
@@ -914,8 +932,17 @@ func TestApp_tfApply(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			defer ctrl.Finish()
 			app, mock := newTestAppAndMock(ctrl)
-			tt.prepare(tt.args.ctx, mock, t)
-			out, err := app.tfApply(tt.args.ctx, tt.args.prNum, tt.args.sha, tt.args.cfg, tt.args.artifact, tt.args.reviews)
+			dir := t.TempDir()
+			cfg := *tt.args.cfg
+			cfg.Dir = dir
+			tt.prepare(tt.args.ctx, mock, t, dir)
+			out, err := app.tfApply(tt.args.ctx, tt.args.prNum, tt.args.sha, &cfg, tt.args.artifact, tt.args.reviews)
+
+			// Whatever the outcome, neither the downloaded archive nor the extracted plan file may remain.
+			entries, readErr := os.ReadDir(dir)
+			require.NoError(t, readErr)
+			assert.Empty(t, entries)
+
 			if tt.expectErr != nil {
 				require.Error(t, err)
 				assert.ErrorIs(t, err, tt.expectErr)
