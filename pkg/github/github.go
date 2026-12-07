@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/cenkalti/backoff/v5"
-	githubRatelimit "github.com/gofri/go-github-ratelimit/github_ratelimit"
-	githubv3 "github.com/google/go-github/v69/github"
+	githubRatelimit "github.com/gofri/go-github-ratelimit/v2/github_ratelimit"
+	githubv3 "github.com/google/go-github/v93/github"
 	"github.com/shurcooL/githubv4"
 	"golang.org/x/oauth2"
 
@@ -172,11 +172,14 @@ type github struct {
 }
 
 func New(ctx context.Context, token, owner, repo string) (Github, error) {
-	ratelimitCli, err := githubRatelimit.NewRateLimitWaiterClient(http.DefaultTransport)
+	v3, err := githubv3.NewClient(
+		// Waits out secondary rate limits and fails fast with a detailed error on primary rate limits.
+		githubv3.WithTransport(githubRatelimit.New(http.DefaultTransport)),
+		githubv3.WithAuthToken(token),
+	)
 	if err != nil {
 		return nil, err
 	}
-	v3 := githubv3.NewClient(ratelimitCli).WithAuthToken(token)
 	src := oauth2.StaticTokenSource(
 		&oauth2.Token{
 			AccessToken: token,
@@ -198,8 +201,8 @@ func New(ctx context.Context, token, owner, repo string) (Github, error) {
 }
 
 func (g *github) CreateIssueComment(ctx context.Context, number int, body string) error {
-	comment := &githubv3.IssueComment{
-		Body: githubv3.Ptr(body),
+	comment := githubv3.IssueCommentRequest{
+		Body: body,
 	}
 	_, _, err := g.issues.CreateComment(ctx, g.owner, g.repo, number, comment)
 	return err
@@ -228,12 +231,12 @@ func (g *github) CreateIssueCommentReaction(ctx context.Context, commentID int64
 }
 
 func (g *github) CreateLabel(ctx context.Context, name, description, color string) error {
-	label := &githubv3.Label{
-		Name:        githubv3.Ptr(name),
-		Description: githubv3.Ptr(description),
+	label := githubv3.CreateIssueLabelRequest{
+		Name:        name,
+		Description: new(description),
 	}
 	if color != "" {
-		label.Color = githubv3.Ptr(color)
+		label.Color = new(color)
 	}
 	_, _, err := g.issues.CreateLabel(ctx, g.owner, g.repo, label)
 	return err
@@ -498,11 +501,11 @@ func (g *github) listFiles(ctx context.Context, number, page int) (*listFileResp
 }
 
 func (g *github) CreateCommitStatus(ctx context.Context, commitStatus *CommitStatus) error {
-	repoStatus := &githubv3.RepoStatus{
-		State:       githubv3.Ptr(commitStatus.Status.String()),
-		TargetURL:   githubv3.Ptr(commitStatus.TargetURL),
-		Description: githubv3.Ptr(commitStatus.Desc),
-		Context:     githubv3.Ptr(commitStatus.Context),
+	repoStatus := githubv3.RepoStatus{
+		State:       new(commitStatus.Status.String()),
+		TargetURL:   new(commitStatus.TargetURL),
+		Description: new(commitStatus.Desc),
+		Context:     new(commitStatus.Context),
 	}
 	_, _, err := g.repositories.CreateStatus(ctx, g.owner, g.repo, commitStatus.Sha, repoStatus)
 	return err

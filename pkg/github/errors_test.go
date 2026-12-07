@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"testing"
 
-	githubv3 "github.com/google/go-github/v69/github"
+	githubv3 "github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/assert"
 )
 

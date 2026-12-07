@@ -3,7 +3,7 @@ package github
 import (
 	"testing"
 
-	githubv3 "github.com/google/go-github/v69/github"
+	githubv3 "github.com/google/go-github/v93/github"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -19,15 +19,15 @@ func TestGithub_Event_IssueCommentEvent(t *testing.T) {
 	require.True(t, ok)
 	expect := &IssueCommentEvent{
 		IssueCommentEvent: githubv3.IssueCommentEvent{
-			Action: githubv3.Ptr("created"),
+			Action: new("created"),
 			Comment: &githubv3.IssueComment{
-				ID:     githubv3.Ptr(int64(1)),
-				NodeID: githubv3.Ptr("1"),
-				Body:   githubv3.Ptr("mu plan"),
+				ID:     new(int64(1)),
+				NodeID: new("1"),
+				Body:   new("mu plan"),
 			},
 			Issue: &githubv3.Issue{
-				ID:     githubv3.Ptr(int64(1)),
-				Number: githubv3.Ptr(1),
+				ID:     new(int64(1)),
+				Number: new(1),
 			},
 		},
 	}
@@ -46,11 +46,11 @@ func TestGithub_Event_PullRequestEvent(t *testing.T) {
 	require.True(t, ok)
 	expect := &PullRequestEvent{
 		PullRequestEvent: githubv3.PullRequestEvent{
-			Action: githubv3.Ptr("opened"),
-			Number: githubv3.Ptr(1),
+			Action: new("opened"),
+			Number: new(1),
 			PullRequest: &githubv3.PullRequest{
-				ID:     githubv3.Ptr(int64(1)),
-				Number: githubv3.Ptr(1),
+				ID:     new(int64(1)),
+				Number: new(1),
 			},
 		},
 	}

@@ -14,7 +14,7 @@ import (
 	url "net/url"
 	reflect "reflect"
 
-	github "github.com/google/go-github/v69/github"
+	github "github.com/google/go-github/v93/github"
 	githubv4 "github.com/shurcooL/githubv4"
 	gomock "go.uber.org/mock/gomock"
 )
@@ -131,7 +131,7 @@ func (mr *MockIssuesMockRecorder) AddLabelsToIssue(ctx, owner, repo, number, lab
 }
 
 // CreateComment mocks base method.
-func (m *MockIssues) CreateComment(ctx context.Context, owner, repo string, number int, comment *github.IssueComment) (*github.IssueComment, *github.Response, error) {
+func (m *MockIssues) CreateComment(ctx context.Context, owner, repo string, number int, comment github.IssueCommentRequest) (*github.IssueComment, *github.Response, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "CreateComment", ctx, owner, repo, number, comment)
 	ret0, _ := ret[0].(*github.IssueComment)
@@ -147,7 +147,7 @@ func (mr *MockIssuesMockRecorder) CreateComment(ctx, owner, repo, number, commen
 }
 
 // CreateLabel mocks base method.
-func (m *MockIssues) CreateLabel(ctx context.Context, owner, resp string, label *github.Label) (*github.Label, *github.Response, error) {
+func (m *MockIssues) CreateLabel(ctx context.Context, owner, resp string, label github.CreateIssueLabelRequest) (*github.Label, *github.Response, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "CreateLabel", ctx, owner, resp, label)
 	ret0, _ := ret[0].(*github.Label)
@@ -306,7 +306,7 @@ func (m *MockRepositories) EXPECT() *MockRepositoriesMockRecorder {
 }
 
 // CreateStatus mocks base method.
-func (m *MockRepositories) CreateStatus(ctx context.Context, owner, repo, ref string, status *github.RepoStatus) (*github.RepoStatus, *github.Response, error) {
+func (m *MockRepositories) CreateStatus(ctx context.Context, owner, repo, ref string, status github.RepoStatus) (*github.RepoStatus, *github.Response, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "CreateStatus", ctx, owner, repo, ref, status)
 	ret0, _ := ret[0].(*github.RepoStatus)
