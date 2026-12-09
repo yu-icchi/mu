@@ -136,19 +136,26 @@ jobs:
         run: |
           set -euo pipefail
           branch="chore/bump-mu-${VERSION#v}"
-          if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
-            echo "::error::branch ${branch} already exists"
-            exit 1
+          # Safe to re-run: an open pull request from the branch is kept as is,
+          # and a branch left behind by a failed run is overwritten.
+          existing=$(gh pr list --base main --head "$branch" --state open \
+            --json url,isCrossRepository --jq 'map(select(.isCrossRepository | not)) | .[0].url // empty')
+          if [ -n "$existing" ]; then
+            echo "::notice::skip: ${existing} is already open"
+            exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branch"
           git commit -am "chore: Update mu version to ${VERSION}"
-          git push origin "$branch"
+          git push --force origin "HEAD:refs/heads/${branch}"
           release_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/mu%2F${VERSION}"
           run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          gh pr create --base main --head "$branch" \
+          if ! gh pr create --base main --head "$branch" \
             --title "chore: Update mu version to ${VERSION}" \
             --body "Points \`action.yaml\` at the mu release [${VERSION}](${release_url}).
 
-          Opened by the [release workflow](${run_url}). CI does not start automatically on pull requests opened by GitHub Actions."
+          Opened by the [release workflow](${run_url}). CI does not start automatically on pull requests opened by GitHub Actions."; then
+            echo "::error::could not open a pull request from ${branch}. If GitHub Actions is not allowed to create pull requests, enable it in Settings → Actions → General, then re-run this job."
+            exit 1
+          fi
