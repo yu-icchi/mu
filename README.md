@@ -171,7 +171,7 @@ projects:
 |---|---|---|---|
 | `version` | yes | | Configuration format version. Must be `1`. |
 | `projects` | yes | | List of projects. |
-| `projects[].name` | yes | | Unique project name, used with `-p` and in label and artifact names. Use letters, digits, `-` and `_`. |
+| `projects[].name` | yes | | Unique project name, used with `-p` and in label and artifact names. |
 | `projects[].dir` | yes | | Directory of the Terraform root module, relative to the repository root. All Terraform commands run here. |
 | `projects[].workspace` | | `default` | Terraform workspace. Selected before running Terraform, and created if it does not exist. |
 | `projects[].terraform.version` | | `default_terraform_version` input (`latest`) | Terraform version to install, e.g. `1.9.8`, or `latest`. |
