@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/yu-icchi/mu/pkg/config"
 )
 
 // invalidArtifactNameChars are the characters actions/upload-artifact rejects in artifact names.
@@ -81,4 +83,85 @@ func TestApp_genArtifactName(t *testing.T) {
 		app := &App{}
 		assert.NotEqual(t, app.genArtifactName("a/b", "default", 1), app.genArtifactName("a%2Fb", "default", 1))
 	})
+}
+
+func TestApp_findProjectConfigs(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{
+		Projects: []*config.Project{
+			{Name: "prod", Dir: "infra/prod", Plan: &config.Plan{Paths: []string{"*.tf", "../modules/**"}}},
+			{Name: "staging", Dir: "infra/staging", Workspace: "staging", Plan: &config.Plan{Paths: []string{"*.tf"}}},
+			{Name: "dev", Dir: "infra/dev", Workspace: "dev", Plan: &config.Plan{Paths: []string{"*.tf"}}},
+		},
+	}
+	tests := []struct {
+		name      string
+		project   string
+		workspace string
+		files     []string
+		expect    []string
+	}{
+		{
+			name:   "projects whose plan.paths match the changed files",
+			files:  []string{"infra/prod/main.tf", "infra/staging/main.tf"},
+			expect: []string{"prod", "staging"},
+		},
+		{
+			name:   "plan.paths pointing outside dir",
+			files:  []string{"infra/modules/vpc/main.tf"},
+			expect: []string{"prod"},
+		},
+		{
+			name:   "no project matches",
+			files:  []string{"README.md"},
+			expect: []string{},
+		},
+		{
+			name:    "a project named with -p is found even if it is not changed",
+			project: "dev",
+			files:   []string{"infra/prod/main.tf"},
+			expect:  []string{"dev"},
+		},
+		{
+			name:    "unknown project",
+			project: "unknown",
+			files:   []string{"infra/prod/main.tf"},
+			expect:  []string{},
+		},
+		{
+			name:      "-w narrows the changed projects to the workspace",
+			workspace: "staging",
+			files:     []string{"infra/prod/main.tf", "infra/staging/main.tf", "infra/dev/main.tf"},
+			expect:    []string{"staging"},
+		},
+		{
+			name:      "-w default matches projects without workspace",
+			workspace: "default",
+			files:     []string{"infra/prod/main.tf", "infra/staging/main.tf"},
+			expect:    []string{"prod"},
+		},
+		{
+			name:      "-p and -w that match",
+			project:   "staging",
+			workspace: "staging",
+			expect:    []string{"staging"},
+		},
+		{
+			name:      "-p and -w that do not match",
+			project:   "staging",
+			workspace: "dev",
+			expect:    []string{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			projects := (&App{}).findProjectConfigs(cfg, tt.project, tt.workspace, tt.files)
+			names := make([]string, 0, len(projects))
+			for _, p := range projects {
+				names = append(names, p.Name)
+			}
+			assert.Equal(t, tt.expect, names)
+		})
+	}
 }

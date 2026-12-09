@@ -172,22 +172,16 @@ func (a *App) executeIssueCommentEvent(ctx context.Context, event *github.IssueC
 }
 
 func (a *App) executeUnlock(ctx context.Context, prNum int, cfg *config.Config, cmd *command.Unlock) error {
-	projects := make(config.Projects, 0, len(cfg.Projects))
+	// The changed files are only needed to find the projects when none is named with -p.
+	var modifiedFiles []string
 	if cmd.Project == "" {
-		modifiedFiles, err := a.github.ListFiles(ctx, prNum)
+		files, err := a.github.ListFiles(ctx, prNum)
 		if err != nil {
 			return err
 		}
-		for _, project := range cfg.Projects {
-			if project.Plan.HasMatchedPaths(project.Dir, modifiedFiles) {
-				projects = append(projects, project)
-			}
-		}
-	} else {
-		if project := cfg.GetProject(cmd.Project); project != nil {
-			projects = append(projects, project)
-		}
+		modifiedFiles = files
 	}
+	projects := a.findProjectConfigs(cfg, cmd.Project, cmd.Workspace, modifiedFiles)
 	if len(projects) == 0 {
 		return nil
 	}

@@ -135,7 +135,7 @@ func (a *App) executeTerraformPlan(
 		return err
 	}
 
-	projects := a.findProjectConfigs(cfg, cmd.Project, modifiedFiles)
+	projects := a.findProjectConfigs(cfg, cmd.Project, cmd.Workspace, modifiedFiles)
 	if len(projects) == 0 {
 		const msg = "There is no project to run `mu plan` on."
 		if err := a.github.CreateIssueComment(ctx, prNum, msg); err != nil {
@@ -147,9 +147,9 @@ func (a *App) executeTerraformPlan(
 	outputProjects := make(OutputProjects, 0, len(projects))
 	artifacts := make([]*artifact.Artifact, 0, len(projects))
 	for _, project := range projects {
-		// If a specific project is specified, the terraform plan may proceed regardless of the actual changes.
-		if !project.HasModifiedFiles(modifiedFiles) {
-			a.logger.Info(fmt.Sprintf("not found: project=%s", cmd.Project))
+		// A project named with -p is found whether or not this pull request changes it.
+		if !project.IsChangedBy(modifiedFiles) {
+			a.logger.Info("skip: not changed by this pull request", log.String("project", project.Name))
 			continue
 		}
 
@@ -197,20 +197,25 @@ func (a *App) executeTerraformPlan(
 	return nil
 }
 
+// findProjectConfigs returns the projects a command targets. Given a project name (-p), it
+// returns the project with that name, whether or not modifiedFiles change it. Otherwise it
+// returns the projects whose plan.paths match modifiedFiles. A workspace (-w) narrows either
+// down to the projects in that workspace.
 func (a *App) findProjectConfigs(
-	cfg *config.Config, project string, modifiedFiles []string,
+	cfg *config.Config, project, workspace string, modifiedFiles []string,
 ) config.Projects {
 	projects := make([]*config.Project, 0, len(cfg.Projects))
-	if project == "" {
-		for _, prj := range cfg.Projects {
-			if prj.Plan.HasMatchedPaths(prj.Dir, modifiedFiles) {
-				projects = append(projects, prj)
-			}
+	for _, prj := range cfg.Projects {
+		if project != "" && prj.Name != project {
+			continue
 		}
-	} else {
-		if prj := cfg.GetProject(project); prj != nil {
-			projects = append(projects, prj)
+		if workspace != "" && !prj.InWorkspace(workspace) {
+			continue
 		}
+		if project == "" && !prj.Plan.HasMatchedPaths(prj.Dir, modifiedFiles) {
+			continue
+		}
+		projects = append(projects, prj)
 	}
 	return projects
 }
@@ -243,7 +248,7 @@ func (a *App) executeTerraformApply(
 		return err
 	}
 
-	projects := a.findProjectConfigs(cfg, cmd.Project, modifiedFiles)
+	projects := a.findProjectConfigs(cfg, cmd.Project, cmd.Workspace, modifiedFiles)
 	if len(projects) == 0 {
 		const msg = "There is no project to plan."
 		if err := a.github.CreateIssueComment(ctx, prNum, msg); err != nil {
@@ -265,9 +270,9 @@ func (a *App) executeTerraformApply(
 	outputProjects := make(OutputProjects, 0, len(projects))
 	deleteArtifactNames := make([]string, 0, len(projects))
 	for _, project := range projects {
-		// If a specific project is specified, the terraform apply may proceed regardless of the actual changes.
-		if !project.HasModifiedFiles(modifiedFiles) {
-			a.logger.Info("Not found", log.String("project", cmd.Project))
+		// A project named with -p is found whether or not this pull request changes it.
+		if !project.IsChangedBy(modifiedFiles) {
+			a.logger.Info("skip: not changed by this pull request", log.String("project", project.Name))
 			continue
 		}
 
@@ -331,7 +336,7 @@ func (a *App) executeTerraformImport(
 		return err
 	}
 
-	projects := a.findProjectConfigs(cfg, cmd.Project, modifiedFiles)
+	projects := a.findProjectConfigs(cfg, cmd.Project, cmd.Workspace, modifiedFiles)
 	if len(projects) != 1 {
 		const msg = "Please limit to one target project."
 		if err := a.github.CreateIssueComment(ctx, prNum, msg); err != nil {
@@ -386,7 +391,7 @@ func (a *App) executeTerraformStateRm(
 		return err
 	}
 
-	projects := a.findProjectConfigs(cfg, cmd.Project, modifiedFiles)
+	projects := a.findProjectConfigs(cfg, cmd.Project, cmd.Workspace, modifiedFiles)
 	if len(projects) != 1 {
 		const msg = "Please limit to one target project."
 		if err := a.github.CreateIssueComment(ctx, prNum, msg); err != nil {

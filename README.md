@@ -234,14 +234,20 @@ mu <command> [flags] [-- terraform flags]
 
 | Command | Description |
 |---|---|
-| `mu plan [-p PROJECT] [-- TERRAFORM_FLAGS]` | Plan the changed projects, or only `PROJECT`. |
-| `mu apply [-p PROJECT]` | Apply the saved plans of the changed projects, or only `PROJECT`. |
-| `mu unlock [-p PROJECT] [--force-unlock LOCK_ID]` | Release mu's locks and delete saved plans. Optionally force-unlock the Terraform state. |
-| `mu import [-p PROJECT] ADDRESS ID [-- TERRAFORM_FLAGS]` | Run `terraform import` in one project. |
-| `mu state [-p PROJECT] rm ADDRESS... [-- -dry-run]` | Run `terraform state rm` in one project. |
+| `mu plan [-p PROJECT] [-w WORKSPACE] [-- TERRAFORM_FLAGS]` | Plan the changed projects, or only `PROJECT`. |
+| `mu apply [-p PROJECT] [-w WORKSPACE]` | Apply the saved plans of the changed projects, or only `PROJECT`. |
+| `mu unlock [-p PROJECT] [-w WORKSPACE] [--force-unlock LOCK_ID]` | Release mu's locks and delete saved plans. Optionally force-unlock the Terraform state. |
+| `mu import [-p PROJECT] [-w WORKSPACE] ADDRESS ID [-- TERRAFORM_FLAGS]` | Run `terraform import` in one project. |
+| `mu state [-p PROJECT] [-w WORKSPACE] rm ADDRESS... [-- -dry-run]` | Run `terraform state rm` in one project. |
 | `mu help` | Show the usage. |
 
-`-p` can also be written as `-project`. Without `-p`, a command targets every project whose `plan.paths` match the files changed in the pull request, whether or not `plan.auto` is set.
+Choosing the target projects:
+
+- Without `-p`, a command targets every project whose `plan.paths` match the files changed in the pull request, whether or not `plan.auto` is set.
+- `-p PROJECT` (or `-project`) targets the project with that name.
+- `-w WORKSPACE` (or `-workspace`) narrows the targets down to the projects in that workspace, e.g. `mu apply -w staging` applies only the changed projects whose `workspace` is `staging`. `-w default` also matches projects without `workspace`.
+
+`plan` and `apply` skip a target project unless the pull request changes it: a changed file matches its `plan.paths` or is under its `dir`. This holds for projects named with `-p` too.
 
 ### `mu plan`
 
@@ -250,6 +256,7 @@ mu plan
 mu plan -p production
 mu plan -p production -- -var image_tag=v1.2.3 -var-file=extra.tfvars
 mu plan -p production -- -destroy
+mu plan -w staging
 ```
 
 Runs `terraform init` and `terraform plan` and saves the plan file as an artifact, replacing an earlier plan of the same project in this pull request.
@@ -262,8 +269,6 @@ Terraform flags after `--`:
 | `-var-file FILE` | Added after the `terraform.var_files` of the project, relative to `dir`. Can be repeated. |
 | `-destroy` | Create a destroy plan. |
 
-A project is planned only if the pull request changes at least one file under its `dir`, also when it is named with `-p`.
-
 Projects with `plan.auto: true` are planned again on every push. For other projects, run `mu plan` again after pushing new commits, since `mu apply` applies the last saved plan.
 
 ### `mu apply`
@@ -271,6 +276,7 @@ Projects with `plan.auto: true` are planned again on every push. For other proje
 ```
 mu apply
 mu apply -p production
+mu apply -w staging
 ```
 
 For each target project, mu checks the required approvals, downloads the saved plan file and runs `terraform apply` with it. If there is no saved plan, for example because it was already applied, mu asks you to run `mu plan` again.
@@ -401,7 +407,6 @@ mu only minimizes its own earlier comments when it posts as `github-actions`, th
 
 - Runs only on Linux x86_64 runners. The action downloads the `x86_64` build of mu and needs `bash`, `curl` and `tar`.
 - Handles only the `pull_request` and `issue_comment` events. `pull_request_target` is not supported.
-- Comment commands only target projects with a changed file under their `dir`. A project that is auto-planned only because of a pattern outside its directory, such as `../modules/**`, is skipped by `mu plan` and `mu apply` from comments.
 
 ## Troubleshooting
 
@@ -412,7 +417,7 @@ mu only minimizes its own earlier comments when it posts as `github-actions`, th
 | `This project is currently locked by PR: #N` | Another pull request holds the [project lock](#project-lock). Finish or close it, run `mu unlock` there, or delete the `mu_lock_<project>` label. |
 | `The operation was canceled because #N is currently in progress` | Another mu command is running on this pull request. If none is running, delete the `mu_in_progress_<number>` label or comment `mu unlock`. |
 | `The plan file for the ... project is not in the Actions Artifacts` | The plan was already applied, removed by `mu unlock` or `mu import`, or has expired. Run `mu plan` again. |
-| `There is no project to run mu plan on.`, `There is no project to plan.` or `The specified project could not be found.` | No project matches the changed files, or the project named with `-p` has no changed file under its `dir`. |
+| `There is no project to run mu plan on.`, `There is no project to plan.` or `The specified project could not be found.` | No project matches the changed files, no target is in the workspace given with `-w`, or the pull request does not change the project named with `-p` (no changed file matches its `plan.paths` or is under its `dir`). |
 | `Please limit to one target project.` | `mu import` and `mu state rm` work on one project at a time. Add `-p PROJECT`. |
 | `At least N approvals are required before running mu apply.` | The project has `apply.require_approvals`. Get the approving reviews and comment `mu apply` again. |
 | `terraform version mismatch` | The binary at `terraform.exec_path` is not the version in `terraform.version`. |
