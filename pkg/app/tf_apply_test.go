@@ -52,6 +52,10 @@ func TestApp_tfApply(t *testing.T) {
 			RequireApprovals: 0,
 		},
 	}
+	projectRequiringApprovals := *project
+	projectRequiringApprovals.Apply = &config.Apply{
+		RequireApprovals: 2,
+	}
 	type args struct {
 		ctx      context.Context
 		prNum    int
@@ -774,6 +778,79 @@ func TestApp_tfApply(t *testing.T) {
 					HeadSHA:        "",
 					MergeableState: "clean",
 					Labels:         nil,
+				}, nil)
+				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
+					Sha:       "test-sha",
+					Status:    github.PendingStatus,
+					TargetURL: actionURL,
+					Desc:      "in progress...",
+					Context:   src,
+				}).Return(nil)
+				m.github.EXPECT().CreateIssueComment(ctx, 1, gomock.Any()).Return(nil)
+				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
+					Sha:       "test-sha",
+					Status:    github.FailureStatus,
+					TargetURL: actionURL,
+					Desc:      "failed.",
+					Context:   src,
+				}).Return(nil)
+			},
+			expectErr: errNotFoundPlanFile,
+		},
+		{
+			name: "not enough approvals",
+			args: args{
+				ctx:   context.Background(),
+				prNum: 1,
+				sha:   "test-sha",
+				cfg:   &projectRequiringApprovals,
+				artifact: &github.Artifact{
+					ID:   1,
+					Name: "mu_test",
+				},
+				// alice approved twice and bob withdrew his approval: one approval in total.
+				reviews: github.Reviews{
+					{UserLogin: "alice", State: "APPROVED"},
+					{UserLogin: "bob", State: "APPROVED"},
+					{UserLogin: "alice", State: "APPROVED"},
+					{UserLogin: "bob", State: "CHANGES_REQUESTED"},
+				},
+			},
+			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
+				m.github.EXPECT().CreateIssueComment(ctx, 1,
+					":x: At least 2 approvals are required before running `mu apply`.").Return(nil)
+				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
+					Sha:       "test-sha",
+					Status:    github.FailureStatus,
+					TargetURL: "https://github.com/test/mu/actions/runs/test-run-id",
+					Desc:      "failed.",
+					Context:   "mu/apply: test",
+				}).Return(nil)
+			},
+			expectErr: errApprovalsRequired,
+		},
+		{
+			// The approval check passes, so apply goes on to lock the project and look for the plan file.
+			name: "enough approvals",
+			args: args{
+				ctx:      context.Background(),
+				prNum:    1,
+				sha:      "test-sha",
+				cfg:      &projectRequiringApprovals,
+				artifact: nil,
+				reviews: github.Reviews{
+					{UserLogin: "alice", State: "APPROVED"},
+					{UserLogin: "bob", State: "COMMENTED"},
+					{UserLogin: "bob", State: "APPROVED"},
+				},
+			},
+			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
+				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
+				src := "mu/apply: test"
+				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(&github.PullRequest{
+					ID:             1,
+					Number:         1,
+					MergeableState: "clean",
 				}, nil)
 				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
 					Sha:       "test-sha",
