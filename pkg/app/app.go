@@ -140,7 +140,9 @@ func (a *App) executeIssueCommentEvent(ctx context.Context, event *github.IssueC
 	if err != nil {
 		return err
 	}
-	if !pr.IsMergeable() {
+	// mu unlock runs on any pull request, so that locks taken by an auto plan can be released
+	// while the pull request is, for example, still waiting for the reviews branch protection requires.
+	if muCmd.Type() != command.UnlockType && !pr.IsMergeable() {
 		return fmt.Errorf("%w: %s", errNotMergeable, pr.MergeableState)
 	}
 	sha := pr.HeadSHA
@@ -172,6 +174,11 @@ func (a *App) executeIssueCommentEvent(ctx context.Context, event *github.IssueC
 }
 
 func (a *App) executeUnlock(ctx context.Context, prNum int, cfg *config.Config, cmd *command.Unlock) error {
+	pr, err := a.github.GetPullRequest(ctx, prNum)
+	if err != nil {
+		return err
+	}
+
 	// The changed files are only needed to find the projects when none is named with -p.
 	var modifiedFiles []string
 	if cmd.Project == "" {
@@ -182,13 +189,11 @@ func (a *App) executeUnlock(ctx context.Context, prNum int, cfg *config.Config, 
 		modifiedFiles = files
 	}
 	projects := a.findProjectConfigs(cfg, cmd.Project, cmd.Workspace, modifiedFiles)
-	if len(projects) == 0 {
-		return nil
-	}
-
-	pr, err := a.github.GetPullRequest(ctx, prNum)
-	if err != nil {
-		return err
+	if cmd.Project == "" {
+		// The pull request can hold locks on projects that its changed files do not match: a project
+		// planned with -p for a change under its dir that plan.paths does not match, or one used by
+		// mu import or mu state rm. Release those too, so that no lock outlives the pull request.
+		projects = a.appendLockedProjects(projects, cfg, cmd.Workspace, pr)
 	}
 	if len(projects) > 1 && cmd.ForceUnlockID != "" {
 		return errInvalidForceUnlock
@@ -207,16 +212,38 @@ func (a *App) executeUnlock(ctx context.Context, prNum int, cfg *config.Config, 
 		artifactNames = append(artifactNames, a.genArtifactName(project.Name, project.Workspace, prNum))
 	}
 
-	if err := a.github.DeleteArtifactsByNames(ctx, artifactNames); err != nil {
-		return err
+	if len(artifactNames) > 0 {
+		if err := a.github.DeleteArtifactsByNames(ctx, artifactNames); err != nil {
+			return err
+		}
 	}
 
+	// Remove the run lock even when there is no project to unlock, e.g. one left by a cancelled run.
 	if err := a.deleteProgressLabel(ctx, prNum); err != nil {
 		if !github.IsErrNotFound(err) {
 			return err
 		}
 	}
 	return nil
+}
+
+// appendLockedProjects appends to projects the projects in cfg, in workspace if it is set,
+// whose lock label is on pr and that are not in projects yet.
+func (a *App) appendLockedProjects(
+	projects config.Projects, cfg *config.Config, workspace string, pr *github.PullRequest,
+) config.Projects {
+	for _, project := range cfg.Projects {
+		if slices.Contains(projects, project) {
+			continue
+		}
+		if workspace != "" && !project.InWorkspace(workspace) {
+			continue
+		}
+		if pr.HasLabel(a.genLockLabel(project.Name)) {
+			projects = append(projects, project)
+		}
+	}
+	return projects
 }
 
 func (a *App) executeHelp(ctx context.Context, prNum int) error {

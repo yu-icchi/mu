@@ -293,7 +293,11 @@ mu unlock -p production
 mu unlock -p production --force-unlock 6f3c1e2a-0000-0000-0000-000000000000
 ```
 
-Releases this pull request's locks on the target projects, deletes their saved plans, and removes the [in-progress label](#run-lock) of the pull request.
+Releases this pull request's locks on the target projects, deletes their saved plans, and removes the [in-progress label](#run-lock) of the pull request, also when there is no target project.
+
+Without `-p`, the targets are the projects whose `plan.paths` match the changed files, plus every project this pull request holds a lock on, so that no lock is left behind. mu runs the same unlock when the pull request is closed.
+
+Unlike the other commands, `mu unlock` also runs when the pull request is not mergeable, for example while it waits for the reviews that branch protection requires.
 
 `--force-unlock LOCK_ID` also runs `terraform force-unlock LOCK_ID` to release a Terraform **state** lock, for example after a cancelled run. It works on exactly one project, so add `-p` when several projects match.
 
@@ -413,7 +417,7 @@ mu only minimizes its own earlier comments when it posts as `github-actions`, th
 | Symptom | Cause and fix |
 |---|---|
 | Nothing happens after a comment | The comment must start with `mu <command>` and be a single line. A command not in `allow_commands` gets an "unknown command" reply. With the [workflow](#workflow) above, comments from users who are not owners, members or collaborators are ignored. |
-| The job fails with `conflict: <state>` | Comment commands run only when GitHub reports the pull request as mergeable (merge state `clean`, `unstable` or `has_hooks`). Resolve conflicts (`dirty`), update the branch (`behind`), mark a draft ready for review (`draft`), or satisfy required reviews and checks (`blocked`). `unknown` means GitHub is still computing the state, so retry a moment later. |
+| The job fails with `conflict: <state>` | Comment commands other than `mu unlock` run only when GitHub reports the pull request as mergeable (merge state `clean`, `unstable` or `has_hooks`). Resolve conflicts (`dirty`), update the branch (`behind`), mark a draft ready for review (`draft`), or satisfy required reviews and checks (`blocked`). `unknown` means GitHub is still computing the state, so retry a moment later. |
 | `This project is currently locked by PR: #N` | Another pull request holds the [project lock](#project-lock). Finish or close it, run `mu unlock` there, or delete the `mu_lock_<project>` label. |
 | `The operation was canceled because #N is currently in progress` | Another mu command is running on this pull request. If none is running, delete the `mu_in_progress_<number>` label or comment `mu unlock`. |
 | `The plan file for the ... project is not in the Actions Artifacts` | The plan was already applied, removed by `mu unlock` or `mu import`, or has expired. Run `mu plan` again. |
