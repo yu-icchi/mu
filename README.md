@@ -1,6 +1,79 @@
 # mu
 
-## Usage
+Terraform pull request automation that runs entirely on GitHub Actions.
+
+mu plans your Terraform changes when a pull request is opened, posts the plan as a comment, and applies exactly that plan when someone comments `mu apply`. There is no server to host: state about plans and locks lives in GitHub itself (Actions artifacts, labels, comments and commit statuses).
+
+- [Features](#features)
+- [How it works](#how-it-works)
+- [Quick start](#quick-start)
+- [Workflow](#workflow)
+- [Configuration file](#configuration-file)
+- [Commands](#commands)
+- [Locks](#locks)
+- [Results](#results)
+- [Action inputs and outputs](#action-inputs-and-outputs)
+- [Security](#security)
+- [Limitations](#limitations)
+- [Troubleshooting](#troubleshooting)
+- [Development](#development)
+
+## Features
+
+- **Auto plan**: runs `terraform plan` for the projects whose files changed, each time the pull request is opened or updated.
+- **Comment commands**: `mu plan`, `mu apply`, `mu unlock`, `mu import`, `mu state rm` and `mu help` from pull request comments.
+- **Apply what was reviewed**: the plan file is saved as an Actions artifact, and `mu apply` applies that file instead of planning again.
+- **Project locks**: while a pull request holds a project, other pull requests cannot plan or apply it.
+- **Readable results**: plan and apply results are posted as comments with a colored diff. Outdated result comments are minimized, and long output is split across several comments.
+- **Commit statuses** per project and command, and the full Terraform log in the job summary.
+- **Required approvals** before `mu apply`, per project.
+- **Terraform version per project**, installed automatically.
+
+## How it works
+
+```
+ pull request opened / updated
+        │
+        ▼
+ auto plan ──► plan comment + plan file saved as an artifact + project locked
+        │
+        ▼
+ review the plan, comment "mu apply"
+        │
+        ▼
+ apply the saved plan ──► apply comment, plan file deleted
+        │
+        ▼
+ pull request merged or closed ──► lock released, remaining plan files deleted
+```
+
+1. When a pull request is opened, reopened or receives new commits, mu finds the projects in the [configuration file](#configuration-file) that have `plan.auto: true` and whose `plan.paths` match the changed files, and runs `terraform init` and `terraform plan` for each.
+2. Each plan is posted as a pull request comment, the plan file is uploaded as an Actions artifact, and the project is locked to this pull request.
+3. Comment `mu apply` to apply the saved plan files. On success, they are deleted.
+4. When the pull request is closed (merged or not), mu releases its locks and deletes the plan files that are left.
+
+You can also run `mu plan` from a comment at any time, for example for projects without `plan.auto`, or to pass extra variables.
+
+## Quick start
+
+1. Add a configuration file, for example `.github/mu.yaml`:
+
+   ```yaml
+   version: 1
+   projects:
+     - name: production
+       dir: terraform/production
+       plan:
+         auto: true
+         paths:
+           - "**/*.tf"
+           - "**/*.tfvars"
+   ```
+
+2. Add the workflow below as `.github/workflows/mu.yaml`, and give the job access to your cloud credentials (see [Workflow](#workflow)).
+3. Open a pull request that changes `terraform/production`. mu comments the plan. Comment `mu apply` to apply it.
+
+## Workflow
 
 ```yaml
 name: mu
@@ -13,25 +86,360 @@ on:
 jobs:
   mu:
     name: terraform
+    # Pull request events, and comments on pull requests from trusted users only (see "Security").
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event.issue.pull_request &&
+       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions:
       contents: write
       pull-requests: write
       issues: write
-      statuses: write # commit status
-      actions: write # artifact download and delete
+      statuses: write # commit statuses
+      actions: write # download and delete plan artifacts
     steps:
       - name: "Checkout pull_request"
         if: github.event_name == 'pull_request'
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: "Checkout issue_comment"
         if: github.event.issue.pull_request
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/pull/${{ github.event.issue.number }}/merge
+
+      # Set up credentials for your Terraform providers and backend here,
+      # e.g. with OIDC (add `id-token: write` to the permissions above).
+
       - name: "mu"
+        id: mu
         uses: yu-icchi/mu@v0
         with:
-          config_path: '.github/mu.yaml'
+          config_path: .github/mu.yaml
 ```
+
+Notes:
+
+- Both triggers are needed: `pull_request` for auto plans and for releasing locks on close, and `issue_comment` for comment commands. The `closed` type is what releases the locks.
+- For comments, check out `refs/pull/<number>/merge` as above. An `issue_comment` workflow otherwise checks out the default branch.
+- The mu step does nothing for events it does not handle, for example comments that are not mu commands, so the job can run for every comment.
+- Terraform is downloaded from releases.hashicorp.com unless you set `terraform.exec_path`.
+- Use `yu-icchi/mu@v0` to follow the latest `v0.x.y` release, or pin an exact tag such as `yu-icchi/mu@v0.0.10` or a commit SHA.
+
+## Configuration file
+
+The configuration file lists your Terraform projects. A project is a directory where mu runs Terraform, optionally with a workspace.
+
+```yaml
+version: 1
+projects:
+  - name: production
+    dir: terraform/production
+    workspace: default
+    terraform:
+      version: 1.9.8
+      vars:
+        - "environment=production"
+      var_files:
+        - production.tfvars
+      backend_config:
+        bucket: my-terraform-state
+        key: production/terraform.tfstate
+    plan:
+      auto: true
+      paths:
+        - "**"
+        - "!**/*.md"
+    apply:
+      require_approvals: 1
+    lock_label_color: "d93f0b"
+
+  - name: staging
+    dir: terraform/staging
+    terraform:
+      backend_config_path: staging.backend.hcl
+    plan:
+      auto: true
+      paths:
+        - "**/*.tf"
+```
+
+### Reference
+
+| Key | Required | Default | Description |
+|---|---|---|---|
+| `version` | yes | | Configuration format version. Must be `1`. |
+| `projects` | yes | | List of projects. |
+| `projects[].name` | yes | | Unique project name, used with `-p` and in label and artifact names. Use letters, digits, `-` and `_`. |
+| `projects[].dir` | yes | | Directory of the Terraform root module, relative to the repository root. All Terraform commands run here. |
+| `projects[].workspace` | | `default` | Terraform workspace. Selected before running Terraform, and created if it does not exist. |
+| `projects[].terraform.version` | | `default_terraform_version` input (`latest`) | Terraform version to install, e.g. `1.9.8`, or `latest`. |
+| `projects[].terraform.exec_path` | | | Path to a Terraform binary to use instead of installing one. If `terraform.version` is also set, mu fails when the binary reports a different version. |
+| `projects[].terraform.vars` | | | Variables passed as `-var` to `plan` and `import`, as `key=value`. |
+| `projects[].terraform.var_files` | | | Files passed as `-var-file` to `plan` and `import`, relative to `dir`. |
+| `projects[].terraform.backend_config_path` | | | File passed as `-backend-config` to `init`, relative to `dir`. |
+| `projects[].terraform.backend_config` | | | Map passed to `init` as `-backend-config=key=value`. |
+| `projects[].plan.paths` | yes | | Patterns of files that belong to the project, relative to `dir`. See [Path patterns](#path-patterns). At least one is required. |
+| `projects[].plan.auto` | | `false` | Plan automatically when matching files change in a pull request. |
+| `projects[].apply.require_approvals` | | `0` | Number of approving reviews required before `mu apply` runs for this project. |
+| `projects[].lock_label_color` | | random | Color of the project's lock label, as a hex code without `#`, e.g. `d93f0b`. |
+
+When `backend_config` or `backend_config_path` is set, `terraform init` also runs with `-reconfigure`.
+
+### Path patterns
+
+`plan.paths` uses the same pattern syntax as `.dockerignore`, relative to the project's `dir`:
+
+| Pattern | Matches |
+|---|---|
+| `*.tf` | `.tf` files directly in `dir`, not in subdirectories |
+| `**/*.tf` | `.tf` files in `dir` and all of its subdirectories |
+| `*.tf*` | `.tf`, `.tfvars` and similar files directly in `dir` |
+| `**` | every file in `dir` |
+| `!**/*.md` | excludes Markdown files matched by earlier patterns |
+
+Patterns are matched against the files changed in the pull request. Later patterns take precedence, so put exclusions (`!`) after the patterns they narrow.
+
+### Environment variables
+
+`${NAME}` and `$NAME` in the configuration file are replaced with environment variables of the mu step before the file is parsed. Undefined variables become empty strings.
+
+```yaml
+- name: mu
+  uses: yu-icchi/mu@v0
+  env:
+    TERRAFORM_VERSION: 1.9.8
+```
+
+```yaml
+terraform:
+  version: ${TERRAFORM_VERSION}
+```
+
+This replacement applies to the whole file, so avoid a literal `$` in values.
+
+## Commands
+
+Comment on a pull request:
+
+```
+mu <command> [flags] [-- terraform flags]
+```
+
+- The comment must start with `mu <command>` and be a single line.
+- Flags for mu come first. Flags after `--` are passed to Terraform. Arguments are split like a shell command, so quote values that contain spaces.
+- `plan`, `apply` and `unlock` are enabled by default. Enable `import` and `state` with the [`allow_commands`](#inputs) input. `help` is always available.
+- mu reacts to the comment (👍 by default) when it picks up the command.
+
+| Command | Description |
+|---|---|
+| `mu plan [-p PROJECT] [-- TERRAFORM_FLAGS]` | Plan the changed projects, or only `PROJECT`. |
+| `mu apply [-p PROJECT]` | Apply the saved plans of the changed projects, or only `PROJECT`. |
+| `mu unlock [-p PROJECT] [--force-unlock LOCK_ID]` | Release mu's locks and delete saved plans. Optionally force-unlock the Terraform state. |
+| `mu import [-p PROJECT] ADDRESS ID [-- TERRAFORM_FLAGS]` | Run `terraform import` in one project. |
+| `mu state [-p PROJECT] rm ADDRESS... [-- -dry-run]` | Run `terraform state rm` in one project. |
+| `mu help` | Show the usage. |
+
+`-p` can also be written as `-project`. Without `-p`, a command targets every project whose `plan.paths` match the files changed in the pull request, whether or not `plan.auto` is set.
+
+### `mu plan`
+
+```
+mu plan
+mu plan -p production
+mu plan -p production -- -var image_tag=v1.2.3 -var-file=extra.tfvars
+mu plan -p production -- -destroy
+```
+
+Runs `terraform init` and `terraform plan` and saves the plan file as an artifact, replacing an earlier plan of the same project in this pull request.
+
+Terraform flags after `--`:
+
+| Flag | Description |
+|---|---|
+| `-var KEY=VALUE` | Added after the `terraform.vars` of the project. Can be repeated. |
+| `-var-file FILE` | Added after the `terraform.var_files` of the project, relative to `dir`. Can be repeated. |
+| `-destroy` | Create a destroy plan. |
+
+A project is planned only if the pull request changes at least one file under its `dir`, also when it is named with `-p`.
+
+Projects with `plan.auto: true` are planned again on every push. For other projects, run `mu plan` again after pushing new commits, since `mu apply` applies the last saved plan.
+
+### `mu apply`
+
+```
+mu apply
+mu apply -p production
+```
+
+For each target project, mu checks the required approvals, downloads the saved plan file and runs `terraform apply` with it. If there is no saved plan, for example because it was already applied, mu asks you to run `mu plan` again.
+
+Projects are applied one by one, and mu stops at the first failure. When all of them succeed, their plan files are deleted.
+
+The lock is kept after the apply and released when the pull request is closed. Merge the pull request after applying, or run `mu unlock` if you do not merge it.
+
+### `mu unlock`
+
+```
+mu unlock
+mu unlock -p production
+mu unlock -p production --force-unlock 6f3c1e2a-0000-0000-0000-000000000000
+```
+
+Releases this pull request's locks on the target projects, deletes their saved plans, and removes the [in-progress label](#run-lock) of the pull request.
+
+`--force-unlock LOCK_ID` also runs `terraform force-unlock LOCK_ID` to release a Terraform **state** lock, for example after a cancelled run. It works on exactly one project, so add `-p` when several projects match.
+
+### `mu import`
+
+```
+mu import -p production aws_s3_bucket.logs my-log-bucket
+mu import -p production 'aws_iam_user.users["alice"]' alice -- -var-file=extra.tfvars
+```
+
+Runs `terraform import ADDRESS ID` in one project. Requirements:
+
+- `import` is listed in `allow_commands`.
+- Exactly one project is targeted. Use `-p` when several match.
+- The project has a saved plan, so run `mu plan` first.
+
+`-var` and `-var-file` after `--` work as in `mu plan`. The state changes, so the saved plan is deleted afterwards. Run `mu plan` again before `mu apply`.
+
+### `mu state rm`
+
+```
+mu state -p production rm aws_s3_bucket.logs
+mu state -p production rm aws_s3_bucket.logs aws_s3_bucket.assets -- -dry-run
+```
+
+Runs `terraform state rm` for each address in one project. `state` must be listed in `allow_commands`, and exactly one project must be targeted. Pass `-- -dry-run` to only show what would be removed.
+
+## Locks
+
+### Project lock
+
+When a pull request plans or applies a project, mu creates the label `mu_lock_<project>` (described as `PR: #<number>`) and adds it to the pull request. While the label exists, `plan`, `apply`, `import` and `state rm` on that project from **other** pull requests fail with:
+
+> 🔒 **Plan Failed** This project is currently locked by PR: #12
+
+This keeps two pull requests from changing the same infrastructure at the same time. The lock is released when:
+
+- the pull request is closed or merged
+- `mu unlock` is run on the pull request
+- the `mu_lock_<project>` label is deleted by hand
+
+### Run lock
+
+Only one mu command runs at a time per pull request. While a command runs, the pull request has the label `mu_in_progress_<number>`, and other commands on the same pull request are rejected with a comment. The label is removed when the command finishes. If a run was cancelled before it could remove the label, delete the label or comment `mu unlock`.
+
+## Results
+
+### Pull request comments
+
+Each plan and apply posts a comment with the project, directory and workspace, the summary line from Terraform and any warnings. Plan comments also show the changes as a colored diff and the commands to run next. Failures are posted with the error output.
+
+When a new result is posted, mu minimizes its earlier plan, apply and init comments in the pull request, so only the latest results stay expanded. Output that does not fit in one comment is split across several.
+
+### Commit statuses
+
+mu sets a commit status on the head commit of the pull request for each project and command, linking to the workflow run:
+
+- `mu/plan: <project>`: the plan summary, e.g. `Plan: 1 to add, 0 to change, 0 to destroy.`
+- `mu/apply: <project>`: `Apply succeeded.`
+
+Do not make these statuses required in branch protection. Comment commands only run on mergeable pull requests (see [Troubleshooting](#troubleshooting)), so a required status that is not set yet would keep `mu apply` from running.
+
+### Job summary
+
+The full Terraform output of each command is written to the job summary of the workflow run. Set `disable_summary_log: true` to turn this off.
+
+## Action inputs and outputs
+
+### Inputs
+
+| Input | Default | Description |
+|---|---|---|
+| `github_token` | `${{ github.token }}` | Token used for comments, labels, statuses and artifacts. |
+| `config_path` | `.github/mu.yml` | Path of the configuration file. |
+| `allow_commands` | `plan,apply,unlock` | Comma-separated comment commands that may run: `plan`, `apply`, `unlock`, `import`, `state`. `help` is always allowed. |
+| `default_terraform_version` | `latest` | Terraform version for projects without `terraform.version`. |
+| `disable_summary_log` | `false` | Do not write Terraform output to the job summary. |
+| `emoji_reaction` | `+1` | Reaction added to comments that mu picks up: `+1`, `-1`, `laugh`, `confused`, `heart`, `hooray`, `rocket` or `eyes`. |
+| `provider_plugin_cache` | `false` | Cache Terraform provider plugins between runs with `actions/cache`. |
+
+mu only minimizes its own earlier comments when it posts as `github-actions`, that is, with the default `github_token`.
+
+### Outputs
+
+| Output | Description |
+|---|---|
+| `projects` | JSON array of the projects planned or applied by this run. |
+
+```json
+[
+  {
+    "name": "production",
+    "dir": "terraform/production",
+    "workspace": "default",
+    "mode": "plan",
+    "result": "Plan: 1 to add, 0 to change, 0 to destroy.",
+    "action_url": "https://github.com/OWNER/REPO/actions/runs/123456789"
+  }
+]
+```
+
+`mode` is `plan` or `apply`. Read it in a later step with `fromJSON(steps.mu.outputs.projects)`.
+
+## Security
+
+- **Who can run commands.** `issue_comment` workflows run with your repository's secrets and a write token, and mu runs Terraform on the pull request's code. Terraform can run arbitrary code during `plan` (providers, external data sources), so anyone who can trigger mu can use your credentials. In public repositories, limit comment commands to trusted users as the [workflow](#workflow) above does with `author_association`, and read pull requests from forks before commenting `mu plan` on them.
+- **Plan files contain sensitive values.** Plan files can include secrets in plain text, and Actions artifacts can be downloaded by anyone with read access to the repository. mu deletes a plan file when it is applied, when `mu unlock` runs and when the pull request is closed. Other plan files expire with the repository's artifact retention period.
+- **Pin the action.** Use a tag such as `v0.0.10` or a commit SHA when you need to control upgrades.
+
+## Limitations
+
+- Runs only on Linux x86_64 runners. The action downloads the `x86_64` build of mu and needs `bash`, `curl` and `tar`.
+- Handles only the `pull_request` and `issue_comment` events. `pull_request_target` is not supported.
+- Comment commands only target projects with a changed file under their `dir`. A project that is auto-planned only because of a pattern outside its directory, such as `../modules/**`, is skipped by `mu plan` and `mu apply` from comments.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| Nothing happens after a comment | The comment must start with `mu <command>` and be a single line. A command not in `allow_commands` gets an "unknown command" reply. With the [workflow](#workflow) above, comments from users who are not owners, members or collaborators are ignored. |
+| The job fails with `conflict: <state>` | Comment commands run only when GitHub reports the pull request as mergeable (merge state `clean`, `unstable` or `has_hooks`). Resolve conflicts (`dirty`), update the branch (`behind`), mark a draft ready for review (`draft`), or satisfy required reviews and checks (`blocked`). `unknown` means GitHub is still computing the state, so retry a moment later. |
+| `This project is currently locked by PR: #N` | Another pull request holds the [project lock](#project-lock). Finish or close it, run `mu unlock` there, or delete the `mu_lock_<project>` label. |
+| `The operation was canceled because #N is currently in progress` | Another mu command is running on this pull request. If none is running, delete the `mu_in_progress_<number>` label or comment `mu unlock`. |
+| `The plan file for the ... project is not in the Actions Artifacts` | The plan was already applied, removed by `mu unlock` or `mu import`, or has expired. Run `mu plan` again. |
+| `There is no project to run mu plan on.`, `There is no project to plan.` or `The specified project could not be found.` | No project matches the changed files, or the project named with `-p` has no changed file under its `dir`. |
+| `Please limit to one target project.` | `mu import` and `mu state rm` work on one project at a time. Add `-p PROJECT`. |
+| `At least N approvals are required before running mu apply.` | The project has `apply.require_approvals`. Get the approving reviews and comment `mu apply` again. |
+| `terraform version mismatch` | The binary at `terraform.exec_path` is not the version in `terraform.version`. |
+| `Error acquiring the state lock` in the plan or apply output | A Terraform state lock is left from an interrupted run. Release it with `mu unlock -p PROJECT --force-unlock LOCK_ID`. |
+
+## Development
+
+Requirements: Go (the version in `go.mod`), Docker for the tests in `pkg/terraform` (they start LocalStack with testcontainers), and [golangci-lint](https://golangci-lint.run/) v2.
+
+```sh
+make test                                  # go test -race ./...
+make lint                                  # golangci-lint run
+make build-linux-x86_64 VERSION=v0.0.0-dev # ./bin/mu_Linux_x86_64.tar.gz
+```
+
+### Releasing
+
+1. **Actions → release mu application → Run workflow** on `main` with the new version, e.g. `v0.0.11`. This creates the `mu/v0.0.11` tag and a release with the Linux binaries. Turn on `dry_run` to only build.
+2. The workflow opens the pull request `chore: Update mu version to v0.0.11`, which points `action.yaml` at the new release. Merge it.
+3. Tag the merge commit with the action version and push the tag:
+
+   ```sh
+   git tag v0.0.11 <merge commit> && git push origin v0.0.11
+   ```
+
+   The **Update Major Version** workflow then moves the `v0` tag, so users of `yu-icchi/mu@v0` get the new release.
+
+## License
+
+[MIT](LICENSE)
