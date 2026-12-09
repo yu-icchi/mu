@@ -102,10 +102,30 @@ type Review struct {
 
 type Reviews []*Review
 
+// Review states returned by the GitHub API.
+const (
+	reviewApproved         = "APPROVED"
+	reviewChangesRequested = "CHANGES_REQUESTED"
+	reviewDismissed        = "DISMISSED"
+)
+
+// Approves returns the number of reviewers whose latest review approves the pull request.
+// rs must be in chronological order, as GitHub returns reviews. As on GitHub, a comment
+// does not change a reviewer's approval, while a later change request or a dismissed
+// approval withdraws it.
 func (rs Reviews) Approves() int {
-	var num int
+	approved := make(map[string]bool, len(rs))
 	for _, r := range rs {
-		if strings.ToLower(r.State) == "approve" {
+		switch strings.ToUpper(r.State) {
+		case reviewApproved:
+			approved[r.UserLogin] = true
+		case reviewChangesRequested, reviewDismissed:
+			approved[r.UserLogin] = false
+		}
+	}
+	var num int
+	for _, ok := range approved {
+		if ok {
 			num++
 		}
 	}

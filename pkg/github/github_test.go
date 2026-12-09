@@ -431,7 +431,7 @@ func TestGithub_ListReviews(t *testing.T) {
 						User: &githubv3.User{
 							Login: new("user"),
 						},
-						State: new("approve"),
+						State: new("APPROVED"),
 					},
 				}, &githubv3.Response{
 					NextPage: 0,
@@ -440,7 +440,7 @@ func TestGithub_ListReviews(t *testing.T) {
 			expect: Reviews{
 				{
 					UserLogin: "user",
-					State:     "approve",
+					State:     "APPROVED",
 				},
 			},
 			expectErr: nil,
@@ -459,7 +459,7 @@ func TestGithub_ListReviews(t *testing.T) {
 						User: &githubv3.User{
 							Login: new("user"),
 						},
-						State: new("approve"),
+						State: new("APPROVED"),
 					},
 				}, &githubv3.Response{
 					NextPage: 100,
@@ -472,7 +472,7 @@ func TestGithub_ListReviews(t *testing.T) {
 						User: &githubv3.User{
 							Login: new("user"),
 						},
-						State: new("approve"),
+						State: new("APPROVED"),
 					},
 				}, &githubv3.Response{
 					NextPage: 0,
@@ -481,11 +481,11 @@ func TestGithub_ListReviews(t *testing.T) {
 			expect: Reviews{
 				{
 					UserLogin: "user",
-					State:     "approve",
+					State:     "APPROVED",
 				},
 				{
 					UserLogin: "user",
-					State:     "approve",
+					State:     "APPROVED",
 				},
 			},
 			expectErr: nil,
@@ -517,6 +517,107 @@ func TestGithub_ListReviews(t *testing.T) {
 			reviews, err := gh.ListReviews(ctx, tt.args.number)
 			require.ErrorIs(t, err, tt.expectErr)
 			require.Equal(t, tt.expect, reviews)
+		})
+	}
+}
+
+func TestReviews_Approves(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		reviews Reviews
+		expect  int
+	}{
+		{
+			name:    "no reviews",
+			reviews: Reviews{},
+			expect:  0,
+		},
+		{
+			name: "one approval",
+			reviews: Reviews{
+				{UserLogin: "alice", State: "APPROVED"},
+			},
+			expect: 1,
+		},
+		{
+			name: "state is compared case-insensitively",
+			reviews: Reviews{
+				{UserLogin: "alice", State: "approved"},
+			},
+			expect: 1,
+		},
+		{
+			name: "approvals from different reviewers",
+			reviews: Reviews{
+				{UserLogin: "alice", State: "APPROVED"},
+				{UserLogin: "bob", State: "APPROVED"},
+			},
+			expect: 2,
+		},
+		{
+			name: "the same reviewer approving twice counts once",
+			reviews: Reviews{
+				{UserLogin: "alice", State: "APPROVED"},
+				{UserLogin: "alice", State: "APPROVED"},
+			},
+			expect: 1,
+		},
+		{
+			name: "a later change request withdraws the approval",
+			reviews: Reviews{
+				{UserLogin: "alice", State: "APPROVED"},
+				{UserLogin: "alice", State: "CHANGES_REQUESTED"},
+			},
+			expect: 0,
+		},
+		{
+			name: "an approval after a change request counts",
+			reviews: Reviews{
+				{UserLogin: "alice", State: "CHANGES_REQUESTED"},
+				{UserLogin: "alice", State: "APPROVED"},
+			},
+			expect: 1,
+		},
+		{
+			name: "a later comment keeps the approval",
+			reviews: Reviews{
+				{UserLogin: "alice", State: "APPROVED"},
+				{UserLogin: "alice", State: "COMMENTED"},
+			},
+			expect: 1,
+		},
+		{
+			name: "a dismissed approval does not count",
+			reviews: Reviews{
+				{UserLogin: "alice", State: "DISMISSED"},
+			},
+			expect: 0,
+		},
+		{
+			name: "comments and pending reviews are not approvals",
+			reviews: Reviews{
+				{UserLogin: "alice", State: "COMMENTED"},
+				{UserLogin: "bob", State: "PENDING"},
+			},
+			expect: 0,
+		},
+		{
+			name: "mixed reviewers",
+			reviews: Reviews{
+				{UserLogin: "alice", State: "APPROVED"},
+				{UserLogin: "bob", State: "APPROVED"},
+				{UserLogin: "carol", State: "COMMENTED"},
+				{UserLogin: "bob", State: "CHANGES_REQUESTED"},
+				{UserLogin: "carol", State: "APPROVED"},
+			},
+			expect: 2,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.expect, tt.reviews.Approves())
 		})
 	}
 }

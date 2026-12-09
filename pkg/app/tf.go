@@ -416,13 +416,33 @@ func (a *App) genTerraform(cfg *config.Project) terraform.Terraform {
 	})
 }
 
+// artifactNameEscaper escapes the characters that actions/upload-artifact rejects in artifact
+// names and in the paths of uploaded files, as %XX. "%" itself is escaped too, so that
+// different project names never share an artifact.
+var artifactNameEscaper = strings.NewReplacer(
+	"%", "%25",
+	"/", "%2F",
+	`\`, "%5C",
+	":", "%3A",
+	`"`, "%22",
+	"<", "%3C",
+	">", "%3E",
+	"|", "%7C",
+	"*", "%2A",
+	"?", "%3F",
+	"\r", "%0D",
+	"\n", "%0A",
+)
+
 func (a *App) genPlanFilename(name, workspace string, prNum int) string {
-	name = strings.ReplaceAll(name, "/", "::")
+	name = artifactNameEscaper.Replace(name)
+	workspace = artifactNameEscaper.Replace(workspace)
 	return fmt.Sprintf("%s_%s_%d.tfplan", name, workspace, prNum)
 }
 
 func (a *App) genArtifactName(name, workspace string, prNum int) string {
-	name = strings.ReplaceAll(name, "/", "::")
+	name = artifactNameEscaper.Replace(name)
+	workspace = artifactNameEscaper.Replace(workspace)
 	return fmt.Sprintf("mu_%s_%s_%d", name, workspace, prNum)
 }
 
