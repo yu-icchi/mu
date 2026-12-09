@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"github.com/yu-icchi/mu/pkg/command"
 	"github.com/yu-icchi/mu/pkg/config"
 	"github.com/yu-icchi/mu/pkg/github"
 	"github.com/yu-icchi/mu/pkg/terraform"
@@ -1027,6 +1028,84 @@ func TestApp_tfApply(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tt.expect, out)
+		})
+	}
+}
+
+// TestApp_executeTerraformApply_targets checks which projects mu apply goes on to apply.
+// Every case stops at the missing plan file of the project it applies, or before applying anything.
+func TestApp_executeTerraformApply_targets(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{
+		Projects: []*config.Project{
+			{Name: "prod", Dir: "infra/prod", Plan: &config.Plan{Paths: []string{"*.tf", "../modules/**"}}},
+			{Name: "staging", Dir: "infra/staging", Workspace: "staging", Plan: &config.Plan{Paths: []string{"*.tf"}}},
+			{Name: "dev", Dir: "infra/dev", Workspace: "dev", Plan: &config.Plan{Paths: []string{"*.tf"}}},
+		},
+	}
+	tests := []struct {
+		name string
+		cmd  *command.Apply
+		// files changed by the pull request
+		files []string
+		// applied is the project apply goes on to, or "" when it applies none.
+		applied       string
+		artifactNames []string
+		expectErr     error
+	}{
+		{
+			name:          "a project changed only through plan.paths outside its dir",
+			cmd:           &command.Apply{Project: "prod"},
+			files:         []string{"infra/modules/vpc/main.tf"},
+			applied:       "prod",
+			artifactNames: []string{"mu_prod__1"},
+			expectErr:     errNotFoundPlanFile,
+		},
+		{
+			name:          "a project this pull request does not change",
+			cmd:           &command.Apply{Project: "dev"},
+			files:         []string{"infra/prod/main.tf"},
+			applied:       "",
+			artifactNames: []string{"mu_dev_dev_1"},
+			expectErr:     nil,
+		},
+		{
+			name:          "-w narrows the changed projects to the workspace",
+			cmd:           &command.Apply{Workspace: "staging"},
+			files:         []string{"infra/prod/main.tf", "infra/staging/main.tf"},
+			applied:       "staging",
+			artifactNames: []string{"mu_staging_staging_1"},
+			expectErr:     errNotFoundPlanFile,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			app, m := newTestAppAndMock(ctrl)
+			ctx := context.Background()
+
+			m.github.EXPECT().CreateLabel(ctx, "mu_in_progress_1", "commit: test-sha", "").Return(nil)
+			m.github.EXPECT().AddPullRequestLabels(ctx, 1, []string{"mu_in_progress_1"}).Return(nil)
+			m.github.EXPECT().ListFiles(ctx, 1).Return(tt.files, nil)
+			m.github.EXPECT().ListReviews(ctx, 1).Return(github.Reviews{}, nil)
+			m.github.EXPECT().MultiGetArtifactsByNames(ctx, tt.artifactNames).Return(github.Artifacts{}, nil)
+			if tt.applied == "" {
+				m.github.EXPECT().CreateIssueComment(ctx, 1, "The specified project could not be found.").Return(nil)
+			} else {
+				// tfApply locks the project, finds no plan file, comments and sets the statuses.
+				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_"+tt.applied).Return(&github.PullRequest{Number: 1}, nil)
+				m.github.EXPECT().CreateCommitStatus(ctx, gomock.Any()).Return(nil).Times(2)
+				m.github.EXPECT().CreateIssueComment(ctx, 1, gomock.Any()).Return(nil)
+			}
+			m.github.EXPECT().DeleteLabel(ctx, "mu_in_progress_1").Return(nil)
+
+			err := app.executeTerraformApply(ctx, 1, "test-sha", cfg, tt.cmd)
+			if tt.expectErr != nil {
+				require.ErrorIs(t, err, tt.expectErr)
+				return
+			}
+			require.NoError(t, err)
 		})
 	}
 }

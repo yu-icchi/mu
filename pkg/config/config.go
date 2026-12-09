@@ -94,6 +94,28 @@ func isInDir(dir, file string) bool {
 	return strings.HasPrefix(file, dir+"/")
 }
 
+// IsChangedBy reports whether any of files changes the project: it matches plan.paths,
+// which may point outside dir (e.g. "../modules/**"), or it is inside dir.
+func (p *Project) IsChangedBy(files []string) bool {
+	return p.Plan.HasMatchedPaths(p.Dir, files) || p.HasModifiedFiles(files)
+}
+
+// defaultWorkspace is the workspace Terraform uses when none is selected.
+const defaultWorkspace = "default"
+
+// InWorkspace reports whether the project runs in workspace.
+// An empty workspace, in the project or in the argument, is the default workspace.
+func (p *Project) InWorkspace(workspace string) bool {
+	return workspaceOrDefault(p.Workspace) == workspaceOrDefault(workspace)
+}
+
+func workspaceOrDefault(workspace string) string {
+	if workspace == "" {
+		return defaultWorkspace
+	}
+	return workspace
+}
+
 type Projects []*Project
 
 type Terraform struct {

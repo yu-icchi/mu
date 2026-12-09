@@ -236,6 +236,78 @@ func TestProject_HasModifiedFiles(t *testing.T) {
 	}
 }
 
+func TestProject_IsChangedBy(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		paths  []string
+		files  []string
+		expect bool
+	}{
+		{
+			name:   "file matches plan.paths in dir",
+			paths:  []string{"*.tf"},
+			files:  []string{"infra/prod/main.tf"},
+			expect: true,
+		},
+		{
+			name:   "file matches plan.paths outside dir",
+			paths:  []string{"*.tf", "../modules/**"},
+			files:  []string{"infra/modules/vpc/main.tf"},
+			expect: true,
+		},
+		{
+			name:   "file in dir that plan.paths does not match",
+			paths:  []string{"*.tf"},
+			files:  []string{"infra/prod/sub/main.tf"},
+			expect: true,
+		},
+		{
+			name:   "file outside dir that plan.paths does not match",
+			paths:  []string{"*.tf"},
+			files:  []string{"infra/staging/main.tf", "README.md"},
+			expect: false,
+		},
+		{
+			name:   "no modified files",
+			paths:  []string{"**"},
+			files:  nil,
+			expect: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p := &Project{Dir: "infra/prod", Plan: &Plan{Paths: tt.paths}}
+			assert.Equal(t, tt.expect, p.IsChangedBy(tt.files))
+		})
+	}
+}
+
+func TestProject_InWorkspace(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		project   string
+		workspace string
+		expect    bool
+	}{
+		{name: "same workspace", project: "staging", workspace: "staging", expect: true},
+		{name: "different workspace", project: "staging", workspace: "production", expect: false},
+		{name: "default matches a project without workspace", project: "", workspace: "default", expect: true},
+		{name: "default matches a project in default", project: "default", workspace: "default", expect: true},
+		{name: "empty matches a project in default", project: "default", workspace: "", expect: true},
+		{name: "default does not match another workspace", project: "staging", workspace: "default", expect: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p := &Project{Workspace: tt.project}
+			assert.Equal(t, tt.expect, p.InWorkspace(tt.workspace))
+		})
+	}
+}
+
 func TestPlan_HasMatchedPaths(t *testing.T) {
 	t.Parallel()
 	type args struct {
