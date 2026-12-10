@@ -13,6 +13,7 @@ import (
 	"github.com/yu-icchi/mu/pkg/encryption"
 	"github.com/yu-icchi/mu/pkg/github"
 	"github.com/yu-icchi/mu/pkg/log"
+	"github.com/yu-icchi/mu/pkg/mask"
 	"github.com/yu-icchi/mu/pkg/terraform"
 )
 
@@ -42,6 +43,8 @@ type App struct {
 	release                 *Release
 	// planEncryptor encrypts plan files before they are uploaded. nil leaves them plain.
 	planEncryptor *encryption.Encryptor
+	// masker masks sensitive values in the output of Terraform. nil masks nothing.
+	masker *mask.Masker
 }
 
 type Params struct {
@@ -56,6 +59,8 @@ type Params struct {
 	Release                 *Release
 	// PlanEncryptor encrypts plan files before they are uploaded. nil leaves them plain.
 	PlanEncryptor *encryption.Encryptor
+	// Masker masks sensitive values in the output of Terraform. nil masks nothing.
+	Masker *mask.Masker
 }
 
 func New(params *Params) *App {
@@ -74,6 +79,7 @@ func New(params *Params) *App {
 		emojiReaction:           params.EmojiReaction,
 		release:                 params.Release,
 		planEncryptor:           params.PlanEncryptor,
+		masker:                  params.Masker,
 	}
 }
 

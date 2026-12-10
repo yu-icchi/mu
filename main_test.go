@@ -27,3 +27,27 @@ func TestNewPlanEncryptor(t *testing.T) {
 		assert.Nil(t, e)
 	})
 }
+
+func TestNewMasker(t *testing.T) {
+	t.Run("masks the values given", func(t *testing.T) {
+		t.Setenv("TF_VAR_db_password", "s3cr3t")
+		t.Setenv(masksEnv, "env:TF_VAR_db_password; regexp:AKIA[0-9A-Z]{16}")
+		t.Setenv(masksSeparatorEnv, ";")
+		m, err := newMasker()
+		require.NoError(t, err)
+		assert.Equal(t, "password=*** key=***", m.Mask("password=s3cr3t key=AKIAABCDEFGHIJKLMNOP"))
+	})
+
+	t.Run("nil without masks", func(t *testing.T) {
+		t.Setenv(masksEnv, "")
+		m, err := newMasker()
+		require.NoError(t, err)
+		assert.Nil(t, m)
+	})
+
+	t.Run("invalid masks", func(t *testing.T) {
+		t.Setenv(masksEnv, "TF_VAR_db_password")
+		_, err := newMasker()
+		require.Error(t, err)
+	})
+}

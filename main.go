@@ -12,6 +12,16 @@ import (
 	"github.com/yu-icchi/mu/pkg/app"
 	"github.com/yu-icchi/mu/pkg/encryption"
 	"github.com/yu-icchi/mu/pkg/github"
+	"github.com/yu-icchi/mu/pkg/mask"
+)
+
+const (
+	// masksEnv lists the values to mask in the output of Terraform, in the format of tfcmt's
+	// TFCMT_MASKS: env:NAME masks the value of the environment variable NAME, and regexp:EXPR
+	// masks what the regular expression matches.
+	masksEnv = "MU_MASKS"
+	// masksSeparatorEnv is the separator of masksEnv, "," by default.
+	masksSeparatorEnv = "MU_MASKS_SEPARATOR"
 )
 
 var (
@@ -53,6 +63,10 @@ func main() {
 	if err != nil {
 		action.Failed(fmt.Sprintf("invalid %s: %s", app.PlanEncryptionKeyEnv, err))
 	}
+	masker, err := newMasker()
+	if err != nil {
+		action.Failed(fmt.Sprintf("invalid %s: %s", masksEnv, err))
+	}
 
 	params := &app.Params{
 		Github:                  gh,
@@ -64,6 +78,7 @@ func main() {
 		DisableSummaryLog:       disableSummaryLog,
 		EmojiReaction:           emojiReaction,
 		PlanEncryptor:           planEncryptor,
+		Masker:                  masker,
 		Release: &app.Release{
 			Version: version,
 			Commit:  commit,
@@ -72,7 +87,8 @@ func main() {
 	}
 	mu := app.New(params)
 	if err := mu.Execute(ctx); err != nil {
-		action.Failed(err.Error())
+		// Errors can carry Terraform output that was not masked on its way up.
+		action.Failed(masker.Mask(err.Error()))
 	}
 }
 
@@ -90,4 +106,22 @@ func newPlanEncryptor() (*encryption.Encryptor, error) {
 	}
 	_, _ = fmt.Fprintln(os.Stdout, "plan file encryption: enabled")
 	return encryption.New(key)
+}
+
+// newMasker returns the masker that masksEnv describes, or nil when it is not set.
+func newMasker() (*mask.Masker, error) {
+	masker, err := mask.Parse(os.Getenv(masksEnv), os.Getenv(masksSeparatorEnv), os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	if masker == nil {
+		_, _ = fmt.Fprintln(os.Stdout, "masks: none")
+		return nil, nil
+	}
+	values, patterns := masker.Counts()
+	_, _ = fmt.Fprintf(os.Stdout, "masks: %d values, %d regular expressions\n", values, patterns)
+	for _, name := range masker.EmptyEnvs() {
+		_, _ = fmt.Fprintf(os.Stdout, "masks: %s is empty or not set, so it masks nothing\n", name)
+	}
+	return masker, nil
 }

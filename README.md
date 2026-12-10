@@ -14,6 +14,7 @@ mu plans your Terraform changes when a pull request is opened, posts the plan as
 - [Results](#results)
 - [Action inputs and outputs](#action-inputs-and-outputs)
 - [Encrypting plan files](#encrypting-plan-files)
+- [Masking sensitive values](#masking-sensitive-values)
 - [Security](#security)
 - [Limitations](#limitations)
 - [Troubleshooting](#troubleshooting)
@@ -29,6 +30,7 @@ mu plans your Terraform changes when a pull request is opened, posts the plan as
 - **Commit statuses** per project and command, and the full Terraform log in the job summary.
 - **Required approvals** before `mu apply`, per project.
 - **Encrypted plan files** (optional): with a shared key in an environment variable, plan files are encrypted before they are uploaded as artifacts.
+- **Masks** (optional): known secrets and patterns are replaced with `***` in comments, the job summary and the log.
 - **Terraform version per project**, installed automatically.
 
 ## How it works
@@ -364,7 +366,7 @@ Do not make these statuses required in branch protection. Comment commands only 
 
 ### Job summary
 
-The full Terraform output of each command is written to the job summary of the workflow run. Set `disable_summary_log: true` to turn this off.
+The full Terraform output of each command is written to the job summary of the workflow run. Set `disable_summary_log: true` to turn this off. Values in [`MU_MASKS`](#masking-sensitive-values) are masked there too.
 
 ## Action inputs and outputs
 
@@ -439,9 +441,43 @@ To read an encrypted plan yourself, download and unzip the artifact, then run `a
 
 When you set, change or remove the key, plan files made before cannot be applied: `mu apply` explains why and asks you to run `mu plan` again. Use the same key in every workflow that runs mu for the repository, since a plan made by one run is applied by another.
 
+## Masking sensitive values
+
+Terraform shows values marked as sensitive as `(sensitive value)`: variables and outputs with `sensitive = true`, values wrapped in `sensitive()`, and attributes that providers mark as sensitive. Mark secrets as sensitive first. It is the only way to hide values that exist only inside Terraform, such as generated passwords or values read from a secret store.
+
+As a safety net, set `MU_MASKS` to have mu replace known values with `***` in everything Terraform outputs through it: pull request comments, the job summary, the job log, the `projects` output and error messages. GitHub masks secrets in the job log, but not in the comments mu posts.
+
+```yaml
+- name: "mu"
+  id: mu
+  uses: yu-icchi/mu@v0
+  with:
+    config_path: .github/mu.yaml
+  env:
+    TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
+    MU_MASKS: env:TF_VAR_db_password,regexp:AKIA[0-9A-Z]{16}
+```
+
+| Mask | Replaces |
+|---|---|
+| `env:NAME` | The value of the environment variable `NAME` of the mu step. An empty or unset variable masks nothing. |
+| `regexp:EXPR` | What the regular expression `EXPR` matches, in [RE2 syntax](https://github.com/google/re2/wiki/Syntax). An expression that matches the empty string is rejected. |
+
+- Separate masks with `,`. For expressions that contain `,`, set `MU_MASKS_SEPARATOR` to another separator, such as `;`.
+- Whitespace around each mask is ignored, so the list can span several lines.
+- The format is the same as `TFCMT_MASKS` of [tfcmt](https://github.com/suzuki-shunsuke/tfcmt).
+- The run log shows how many values and expressions are masked (`masks: 1 values, 1 regular expressions`), and names `env:` variables that are empty or not set.
+
+Limits:
+
+- Only the text as given is masked. A value that Terraform prints in another form, for example base64-encoded or escaped in JSON, is not. Mark such values as sensitive, or add a mask for that form.
+- The job log is masked line by line, so a value that spans lines may not be masked there.
+- Plan files keep all values. [Encrypt them](#encrypting-plan-files) to protect the artifacts.
+
 ## Security
 
 - **Who can run commands.** `issue_comment` workflows run with your repository's secrets and a write token, and mu runs Terraform on the pull request's code. Terraform can run arbitrary code during `plan` (providers, external data sources), so anyone who can trigger mu can use your credentials. In public repositories, limit comment commands to trusted users as the [workflow](#workflow) above does with `author_association`, and read pull requests from forks before commenting `mu plan` on them.
+- **Terraform output can contain secrets.** Plan and apply output goes to pull request comments, the job summary and the job log, which everyone with read access to the repository can see. Mark secrets as sensitive in Terraform, and [mask](#masking-sensitive-values) known values as a safety net.
 - **Plan files contain sensitive values.** Plan files can include secrets in plain text, and Actions artifacts can be downloaded by anyone with read access to the repository. Set `MU_PLAN_ENCRYPTION_KEY` to [encrypt them](#encrypting-plan-files). mu deletes a plan file when it is applied, when `mu unlock` runs and when the pull request is closed. Other plan files expire with the repository's artifact retention period.
 - **Pin the action.** Use a tag such as `v0.0.10` or a commit SHA when you need to control upgrades.
 

@@ -407,18 +407,22 @@ func (a *App) executeTerraformStateRm(
 }
 
 func (a *App) genTerraform(cfg *config.Project) terraform.Terraform {
-	if a.terraform != nil {
-		return a.terraform
+	tf := a.terraform
+	if tf == nil {
+		version := cfg.Terraform.GetVersion()
+		if version == "" {
+			version = terraform.LatestVersion
+		}
+		tf = terraform.New(&terraform.Params{
+			Version:  version,
+			WorkDir:  cfg.Dir,
+			ExecPath: cfg.Terraform.GetExecPath(),
+		})
 	}
-	version := cfg.Terraform.GetVersion()
-	if version == "" {
-		version = terraform.LatestVersion
+	if a.masker != nil {
+		tf = &maskedTerraform{tf: tf, masker: a.masker}
 	}
-	return terraform.New(&terraform.Params{
-		Version:  version,
-		WorkDir:  cfg.Dir,
-		ExecPath: cfg.Terraform.GetExecPath(),
-	})
+	return tf
 }
 
 // artifactNameEscaper escapes the characters that actions/upload-artifact rejects in artifact
