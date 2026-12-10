@@ -585,6 +585,9 @@ func (g *github) MultiGetArtifactsByNames(ctx context.Context, names []string) (
 			if !slices.Contains(names, artifact.GetName()) {
 				continue
 			}
+			if !uploadedByThisRepository(artifact) {
+				continue
+			}
 			name := artifact.GetName()
 			data, ok := ret[name]
 			if !ok {
@@ -610,6 +613,19 @@ func (g *github) MultiGetArtifactsByNames(ctx context.Context, names []string) (
 		page = nextPage
 	}
 	return ret, nil
+}
+
+// uploadedByThisRepository reports whether artifact was uploaded by a workflow run of this
+// repository's own code. Runs for pull requests from forks upload their artifacts into this
+// repository too, under any name and with the fork as their head repository. Anyone can
+// open such a pull request, so their artifacts must never be taken for plan files.
+// An artifact without its run's repositories is not trusted either.
+func uploadedByThisRepository(artifact *githubv3.Artifact) bool {
+	run := artifact.GetWorkflowRun()
+	if run == nil || run.RepositoryID == nil || run.HeadRepositoryID == nil {
+		return false
+	}
+	return run.GetRepositoryID() == run.GetHeadRepositoryID()
 }
 
 func (g *github) listArtifacts(ctx context.Context, page int) ([]*githubv3.Artifact, int, error) {
