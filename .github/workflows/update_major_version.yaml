@@ -11,4 +11,32 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: nowactions/update-majorver@f2014bbbba95b635e990ce512c5653bd0f4753fb # v1.1.2
+      # Point the major version tag (e.g. v0) at the commit of the pushed version tag (e.g. v0.0.11),
+      # so that users of yu-icchi/mu@v0 get the new version. This uses the gh CLI of the runner
+      # instead of a JavaScript action, so it does not depend on the Node.js versions runners support.
+      - name: update major version tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::tags require semantic versioning format like v1.2.3, not '${TAG}'"
+            exit 1
+          fi
+          major="${TAG%%.*}"
+          # The commit the tag points to, also when the tag is annotated.
+          sha=$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${TAG}" --jq .sha)
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::could not find the commit of ${TAG}"
+            exit 1
+          fi
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${major}" --silent 2>/dev/null; then
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${major}" \
+              -f sha="$sha" -F force=true --silent
+            echo "::notice::moved ${major} to ${sha} (${TAG})"
+          else
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f ref="refs/tags/${major}" -f sha="$sha" --silent
+            echo "::notice::created ${major} at ${sha} (${TAG})"
+          fi
