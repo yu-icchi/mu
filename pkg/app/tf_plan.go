@@ -9,6 +9,7 @@ import (
 
 	"github.com/yu-icchi/mu/pkg/command"
 	"github.com/yu-icchi/mu/pkg/config"
+	"github.com/yu-icchi/mu/pkg/encryption"
 	"github.com/yu-icchi/mu/pkg/github"
 	"github.com/yu-icchi/mu/pkg/log"
 	"github.com/yu-icchi/mu/pkg/terraform"
@@ -95,6 +96,12 @@ func (a *App) tfPlan(
 	if err != nil {
 		return nil, err
 	}
+	planFilePath := filepath.Join(projectCfg.Dir, filename)
+	if !planRet.HasError && a.planEncryptor != nil {
+		if planFilePath, err = a.encryptPlanFile(planFilePath); err != nil {
+			return nil, err
+		}
+	}
 	if !a.disableSummaryLog {
 		a.outputPlanSummary(projectCfg, planRet.RawLog)
 	}
@@ -112,10 +119,22 @@ func (a *App) tfPlan(
 	}
 
 	out = &outputPlan{
-		path:   filepath.Join(projectCfg.Dir, filename),
+		path:   planFilePath,
 		result: planRet.Result,
 	}
 	return out, nil
+}
+
+// encryptPlanFile encrypts the plan file at path into path+encryption.Ext and returns the
+// path of the encrypted file, which is the one to upload. The plan file at path is removed
+// in any case, since it can contain secrets.
+func (a *App) encryptPlanFile(path string) (string, error) {
+	defer a.removeFile(path)
+	encryptedPath := path + encryption.Ext
+	if err := a.planEncryptor.EncryptFile(encryptedPath, path); err != nil {
+		return "", fmt.Errorf("encrypt the plan file: %w", err)
+	}
+	return encryptedPath, nil
 }
 
 func (a *App) hidePlanResultComments(ctx context.Context, prNum int) error {

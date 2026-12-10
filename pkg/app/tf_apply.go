@@ -11,6 +11,7 @@ import (
 
 	"github.com/yu-icchi/mu/pkg/command"
 	"github.com/yu-icchi/mu/pkg/config"
+	"github.com/yu-icchi/mu/pkg/encryption"
 	"github.com/yu-icchi/mu/pkg/github"
 	"github.com/yu-icchi/mu/pkg/log"
 	"github.com/yu-icchi/mu/pkg/terraform"
@@ -69,11 +70,16 @@ func (a *App) tfApply(
 	if err != nil {
 		return nil, err
 	}
-	// The plan file may contain sensitive values, so remove both the downloaded archive
-	// and the extracted plan file once this apply finishes, whatever the outcome.
+	// The plan file may contain sensitive values, so remove the downloaded archive, the
+	// extracted plan file and the decrypted one once this apply finishes, whatever the outcome.
+	extractedPath := filepath.Join(projectCfg.Dir, filename)
 	defer a.removeFile(planFilePath)
-	defer a.removeFile(filepath.Join(projectCfg.Dir, filename))
+	defer a.removeFile(extractedPath)
+	defer a.removeFile(extractedPath + encryption.Ext)
 	if err := a.archiver.Decompress(projectCfg.Dir, planFilePath); err != nil {
+		return nil, err
+	}
+	if err := a.decryptPlanFile(ctx, prNum, projectCfg, extractedPath); err != nil {
 		return nil, err
 	}
 
@@ -160,6 +166,57 @@ func (a *App) downloadPlanFile(ctx context.Context, dir, filename string, artifa
 		return "", err
 	}
 	return path, nil
+}
+
+// decryptPlanFile leaves the plan file to apply at path, where the artifact was extracted.
+// When plan files are encrypted, it decrypts path+encryption.Ext into path, and refuses a plan
+// file that is not encrypted: decrypting proves that the plan file was made with the key and
+// not changed since. When they are not, it refuses an encrypted plan file, which Terraform
+// cannot read. Each refusal is explained in a comment.
+func (a *App) decryptPlanFile(ctx context.Context, prNum int, projectCfg *config.Project, path string) error {
+	encryptedPath := path + encryption.Ext
+	encrypted, err := fileExists(encryptedPath)
+	if err != nil {
+		return err
+	}
+
+	var msg string
+	switch {
+	case a.planEncryptor == nil && !encrypted:
+		return nil
+	case a.planEncryptor == nil:
+		msg = fmt.Sprintf(":x: The plan file for the `%s` project is encrypted, but `%s` is not set. "+
+			"Set it to the key used by `mu plan`, or run `mu plan` again.", projectCfg.Name, PlanEncryptionKeyEnv)
+		err = errPlanFileEncrypted
+	case !encrypted:
+		msg = fmt.Sprintf(":x: The plan file for the `%s` project is not encrypted, but `%s` is set. "+
+			"Please run `mu plan` again.", projectCfg.Name, PlanEncryptionKeyEnv)
+		err = errPlanFileNotEncrypted
+	default:
+		derr := a.planEncryptor.DecryptFile(path, encryptedPath)
+		if derr == nil {
+			return nil
+		}
+		msg = fmt.Sprintf(":x: Could not decrypt the plan file for the `%s` project. "+
+			"It was encrypted with another key, or changed after `mu plan`. Please run `mu plan` again.", projectCfg.Name)
+		err = fmt.Errorf("%w: %s: %w", errDecryptPlanFile, projectCfg.Name, derr)
+	}
+	// Like the message for a missing plan file, this one is hidden by the next plan.
+	if cerr := a.github.CreateIssueComment(ctx, prNum, muPlanMeta+"\n"+msg); cerr != nil {
+		return cerr
+	}
+	return err
+}
+
+func fileExists(path string) (bool, error) {
+	_, err := os.Stat(path)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
 }
 
 func (a *App) removeFile(path string) {

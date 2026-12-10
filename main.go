@@ -10,6 +10,7 @@ import (
 
 	"github.com/yu-icchi/mu/pkg/action"
 	"github.com/yu-icchi/mu/pkg/app"
+	"github.com/yu-icchi/mu/pkg/encryption"
 	"github.com/yu-icchi/mu/pkg/github"
 )
 
@@ -48,6 +49,10 @@ func main() {
 	if err != nil {
 		action.Failed("failed to setup github client")
 	}
+	planEncryptor, err := newPlanEncryptor()
+	if err != nil {
+		action.Failed(fmt.Sprintf("invalid %s: %s", app.PlanEncryptionKeyEnv, err))
+	}
 
 	params := &app.Params{
 		Github:                  gh,
@@ -58,6 +63,7 @@ func main() {
 		AllowCommands:           allowCommands,
 		DisableSummaryLog:       disableSummaryLog,
 		EmojiReaction:           emojiReaction,
+		PlanEncryptor:           planEncryptor,
 		Release: &app.Release{
 			Version: version,
 			Commit:  commit,
@@ -68,4 +74,20 @@ func main() {
 	if err := mu.Execute(ctx); err != nil {
 		action.Failed(err.Error())
 	}
+}
+
+// newPlanEncryptor returns the encryptor for plan files when app.PlanEncryptionKeyEnv is set,
+// and nil otherwise. It removes the key from the environment: Terraform, its providers and the
+// code of the pull request run as child processes of mu and would otherwise inherit it.
+func newPlanEncryptor() (*encryption.Encryptor, error) {
+	key := os.Getenv(app.PlanEncryptionKeyEnv)
+	if err := os.Unsetenv(app.PlanEncryptionKeyEnv); err != nil {
+		return nil, err
+	}
+	if key == "" {
+		_, _ = fmt.Fprintln(os.Stdout, "plan file encryption: disabled")
+		return nil, nil
+	}
+	_, _ = fmt.Fprintln(os.Stdout, "plan file encryption: enabled")
+	return encryption.New(key)
 }

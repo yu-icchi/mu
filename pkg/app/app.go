@@ -10,10 +10,15 @@ import (
 	"github.com/yu-icchi/mu/pkg/archive"
 	"github.com/yu-icchi/mu/pkg/command"
 	"github.com/yu-icchi/mu/pkg/config"
+	"github.com/yu-icchi/mu/pkg/encryption"
 	"github.com/yu-icchi/mu/pkg/github"
 	"github.com/yu-icchi/mu/pkg/log"
 	"github.com/yu-icchi/mu/pkg/terraform"
 )
+
+// PlanEncryptionKeyEnv is the environment variable that holds the key plan files are
+// encrypted with. Plan files are not encrypted when it is not set.
+const PlanEncryptionKeyEnv = "MU_PLAN_ENCRYPTION_KEY"
 
 type Release struct {
 	Version string
@@ -35,6 +40,8 @@ type App struct {
 	disableSummaryLog       bool
 	emojiReaction           string
 	release                 *Release
+	// planEncryptor encrypts plan files before they are uploaded. nil leaves them plain.
+	planEncryptor *encryption.Encryptor
 }
 
 type Params struct {
@@ -47,6 +54,8 @@ type Params struct {
 	DisableSummaryLog       bool
 	EmojiReaction           string
 	Release                 *Release
+	// PlanEncryptor encrypts plan files before they are uploaded. nil leaves them plain.
+	PlanEncryptor *encryption.Encryptor
 }
 
 func New(params *Params) *App {
@@ -64,6 +73,7 @@ func New(params *Params) *App {
 		disableSummaryLog:       params.DisableSummaryLog,
 		emojiReaction:           params.EmojiReaction,
 		release:                 params.Release,
+		planEncryptor:           params.PlanEncryptor,
 	}
 }
 

@@ -15,4 +15,10 @@ var (
 	errMultipleLockLabels = errors.New("multiple lock labels")
 	errInvalidForceUnlock = errors.New("invalid force unlock")
 	errNotMergeable       = errors.New("conflict")
+	// errPlanFileEncrypted is returned when an encrypted plan file is applied without the key.
+	errPlanFileEncrypted = errors.New("plan file is encrypted")
+	// errPlanFileNotEncrypted is returned when a plain plan file is applied while plan files
+	// are encrypted.
+	errPlanFileNotEncrypted = errors.New("plan file is not encrypted")
+	errDecryptPlanFile      = errors.New("could not decrypt plan file")
 )
