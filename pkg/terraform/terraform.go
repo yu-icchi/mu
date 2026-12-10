@@ -105,6 +105,15 @@ func WithStream(out io.Writer) Option {
 	}
 }
 
+// StreamOf returns the stream that opts set with WithStream, or nil.
+func StreamOf(opts ...Option) io.Writer {
+	opt := &options{}
+	for _, o := range opts {
+		o(opt)
+	}
+	return opt.stream
+}
+
 type installer interface {
 	Install(ctx context.Context) (string, error)
 	Remove(ctx context.Context) error
