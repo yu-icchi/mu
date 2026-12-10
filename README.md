@@ -129,7 +129,7 @@ Notes:
 - For comments, check out `refs/pull/<number>/merge` as above. An `issue_comment` workflow otherwise checks out the default branch.
 - The mu step does nothing for events it does not handle, for example comments that are not mu commands, so the job can run for every comment.
 - Terraform is downloaded from releases.hashicorp.com unless you set `terraform.exec_path`.
-- Use `yu-icchi/mu@v0` to follow the latest `v0.x.y` release, or pin an exact tag such as `yu-icchi/mu@v0.0.10` or a commit SHA.
+- Use `yu-icchi/mu@v0` to follow the latest `v0.x.y` release, or pin an exact tag such as `yu-icchi/mu@v0.0.12` or a commit SHA.
 
 ## Configuration file
 
@@ -480,7 +480,7 @@ Limits:
 - **Terraform output can contain secrets.** Plan and apply output goes to pull request comments, the job summary and the job log, which everyone with read access to the repository can see. Mark secrets as sensitive in Terraform, and [mask](#masking-sensitive-values) known values as a safety net.
 - **Plan files contain sensitive values.** Plan files can include secrets in plain text, and Actions artifacts can be downloaded by anyone with read access to the repository. Set `MU_PLAN_ENCRYPTION_KEY` to [encrypt them](#encrypting-plan-files). mu deletes a plan file when it is applied, when `mu unlock` runs and when the pull request is closed. Other plan files expire with the repository's artifact retention period.
 - **Only plan files from your own repository are applied.** Workflow runs for pull requests from forks run the fork's workflow files and can upload artifacts into your repository under any name, including the name of another pull request's plan file. `mu apply` ignores artifacts uploaded by runs whose head repository is not your repository. If a private repository sends write tokens to workflows from forks, plan pull requests from forks with the `mu plan` comment before `mu apply`. People with write access can still upload artifacts from their branches; [encrypting plan files](#encrypting-plan-files) also rejects plan files that were not made with your key.
-- **Pin the action.** Use a tag such as `v0.0.10` or a commit SHA when you need to control upgrades.
+- **Pin the action.** Use a tag such as `v0.0.12` or a commit SHA when you need to control upgrades.
 
 ## Limitations
 
@@ -517,12 +517,12 @@ make build-linux-x86_64 VERSION=v0.0.0-dev # ./bin/mu_Linux_x86_64.tar.gz
 
 ### Releasing
 
-1. **Actions → release mu application → Run workflow** on `main` with the new version, e.g. `v0.0.11`. This creates the `mu/v0.0.11` tag and a release with the Linux binaries. Turn on `dry_run` to only build.
-2. The workflow opens the pull request `chore: Update mu version to v0.0.11`, which points `action.yaml` at the new release. Merge it.
+1. **Actions → release mu application → Run workflow** on `main` with the new version, e.g. `v0.0.12`. This creates the `mu/v0.0.12` tag and a release with the Linux binaries. Turn on `dry_run` to only build.
+2. The workflow opens the pull request `chore: Update mu version to v0.0.12`, which points `action.yaml` at the new release. Merge it.
 3. Tag the merge commit with the action version and push the tag:
 
    ```sh
-   git tag v0.0.11 <merge commit> && git push origin v0.0.11
+   git tag v0.0.12 <merge commit> && git push origin v0.0.12
    ```
 
    The **Update Major Version** workflow then moves the `v0` tag, so users of `yu-icchi/mu@v0` get the new release.
