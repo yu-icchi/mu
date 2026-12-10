@@ -51,3 +51,16 @@ func TestNewMasker(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+func TestParsePlanRetentionDays(t *testing.T) {
+	t.Parallel()
+	for in, expect := range map[string]int{"": 0, "0": 0, "7": 7, " 30 ": 30, "400": 400} {
+		days, err := parsePlanRetentionDays(in)
+		require.NoError(t, err, in)
+		assert.Equal(t, expect, days, in)
+	}
+	for _, in := range []string{"-1", "seven", "7d", "1.5"} {
+		_, err := parsePlanRetentionDays(in)
+		require.Error(t, err, in)
+	}
+}

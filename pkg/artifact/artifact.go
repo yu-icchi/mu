@@ -8,9 +8,10 @@ import (
 )
 
 type uploadArtifactWithOptions struct {
-	Name      string `yaml:"name,omitempty"`
-	Path      string `yaml:"path,omitempty"`
-	Overwrite bool   `yaml:"overwrite,omitempty"`
+	Name          string `yaml:"name,omitempty"`
+	Path          string `yaml:"path,omitempty"`
+	Overwrite     bool   `yaml:"overwrite,omitempty"`
+	RetentionDays int    `yaml:"retention-days,omitempty"`
 }
 
 func (u *uploadArtifactWithOptions) withType() string {
@@ -21,6 +22,9 @@ type UploadArtifactParams struct {
 	Version   string
 	Dir       string
 	Artifacts []*Artifact
+	// RetentionDays is the number of days to keep the artifacts. 0 keeps them for the
+	// repository's artifact retention period.
+	RetentionDays int
 }
 
 type Artifact struct {
@@ -41,9 +45,10 @@ func UploadArtifacts(params *UploadArtifactParams) error {
 			Name: artifact.Name,
 			Uses: uses + params.Version,
 			With: &uploadArtifactWithOptions{
-				Name:      artifact.Name,
-				Path:      artifact.Path,
-				Overwrite: artifact.Overwrite,
+				Name:          artifact.Name,
+				Path:          artifact.Path,
+				Overwrite:     artifact.Overwrite,
+				RetentionDays: params.RetentionDays,
 			},
 		}
 		steps = append(steps, step)

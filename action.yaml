@@ -30,6 +30,10 @@ inputs:
     description: Cache Terraform providers
     required: false
     default: "false"
+  plan_retention_days:
+    description: Number of days to keep plan files in the Actions artifacts. Empty or 0 keeps them for the repository's artifact retention period.
+    required: false
+    default: "7"
 outputs:
   projects:
     description: result
@@ -49,14 +53,21 @@ runs:
       shell: bash
     - name: Install mu
       if: steps.pull_request.outputs.enable == 'true' || steps.issue_comment.outputs.enable == 'true'
+      # The checksum pins the exact build: a release asset that was replaced after the release
+      # does not match it, even when the action itself is pinned to a commit.
       run: |
         mkdir -p /tmp/mu
-        curl -L -o /tmp/mu/mu_Linux_x86_64.tar.gz https://github.com/yu-icchi/mu/releases/download/mu%2F${VERSION}/mu_Linux_x86_64.tar.gz
+        curl -fsSL --retry 3 -o /tmp/mu/mu_Linux_x86_64.tar.gz "https://github.com/yu-icchi/mu/releases/download/mu%2F${VERSION}/mu_Linux_x86_64.tar.gz"
+        if ! echo "${SHA256}  /tmp/mu/mu_Linux_x86_64.tar.gz" | sha256sum --check --status; then
+          echo "::error::the checksum of mu ${VERSION} does not match: expected ${SHA256}, got $(sha256sum /tmp/mu/mu_Linux_x86_64.tar.gz | cut -d ' ' -f 1)"
+          exit 1
+        fi
         tar -xzf /tmp/mu/mu_Linux_x86_64.tar.gz -C /tmp/mu
         mv /tmp/mu/mu_Linux_x86_64/mu /usr/local/bin/mu
         chmod +x /usr/local/bin/mu
       env:
         VERSION: "v0.0.12"
+        SHA256: "18159d7cf3f39d153a90102b90699a97710f3c96d28e758db5ae7d827cb11306"
       shell: bash
     - if: ( steps.pull_request.outputs.enable == 'true' || steps.issue_comment.outputs.enable == 'true' ) && inputs.provider_plugin_cache == 'true'
       run: |
@@ -80,6 +91,7 @@ runs:
         INPUT_DEFAULT_TERRAFORM_VERSION: ${{ inputs.default_terraform_version }}
         INPUT_DISABLE_SUMMARY_LOG: ${{ inputs.disable_summary_log }}
         INPUT_EMOJI_REACTION: ${{ inputs.emoji_reaction }}
+        INPUT_PLAN_RETENTION_DAYS: ${{ inputs.plan_retention_days }}
         INPUT_UPLOAD_ARTIFACT_DIR: ./mu-dynamic-upload-artifact-action
         INPUT_UPLOAD_ARTIFACT_VERSION: 4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
     - if: steps.mu.outputs.upload_artifact == 'true'
