@@ -1417,6 +1417,20 @@ func TestGithub_GetPullRequest(t *testing.T) {
 	}
 }
 
+// thisRepositoryRun is the workflow run of an artifact that this repository's own code uploaded.
+var thisRepositoryRun = &githubv3.ArtifactWorkflowRun{
+	ID:               new(int64(1)),
+	RepositoryID:     new(int64(100)),
+	HeadRepositoryID: new(int64(100)),
+}
+
+// forkRun is the workflow run of an artifact that a pull request from a fork uploaded.
+var forkRun = &githubv3.ArtifactWorkflowRun{
+	ID:               new(int64(2)),
+	RepositoryID:     new(int64(100)),
+	HeadRepositoryID: new(int64(200)),
+}
+
 func TestGithub_MultiGetArtifactsByNames(t *testing.T) {
 	t.Parallel()
 	type args struct {
@@ -1443,19 +1457,22 @@ func TestGithub_MultiGetArtifactsByNames(t *testing.T) {
 				}).Return(&githubv3.ArtifactList{
 					Artifacts: []*githubv3.Artifact{
 						{
-							ID:        new(int64(1)),
-							Name:      new("hoge.tfplan"),
-							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC)},
+							ID:          new(int64(1)),
+							Name:        new("hoge.tfplan"),
+							CreatedAt:   &githubv3.Timestamp{Time: time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC)},
+							WorkflowRun: thisRepositoryRun,
 						},
 						{
-							ID:        new(int64(10)),
-							Name:      new("test.tfplan"),
-							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 12, 10, 0, 0, 0, time.UTC)},
+							ID:          new(int64(10)),
+							Name:        new("test.tfplan"),
+							CreatedAt:   &githubv3.Timestamp{Time: time.Date(2025, 2, 12, 10, 0, 0, 0, time.UTC)},
+							WorkflowRun: thisRepositoryRun,
 						},
 						{
-							ID:        new(int64(20)),
-							Name:      new("test.tfplan"),
-							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC)},
+							ID:          new(int64(20)),
+							Name:        new("test.tfplan"),
+							CreatedAt:   &githubv3.Timestamp{Time: time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC)},
+							WorkflowRun: thisRepositoryRun,
 						},
 					},
 				}, &githubv3.Response{
@@ -1485,14 +1502,16 @@ func TestGithub_MultiGetArtifactsByNames(t *testing.T) {
 				}).Return(&githubv3.ArtifactList{
 					Artifacts: []*githubv3.Artifact{
 						{
-							ID:        new(int64(1)),
-							Name:      new("hoge.tfplan"),
-							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC)},
+							ID:          new(int64(1)),
+							Name:        new("hoge.tfplan"),
+							CreatedAt:   &githubv3.Timestamp{Time: time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC)},
+							WorkflowRun: thisRepositoryRun,
 						},
 						{
-							ID:        new(int64(10)),
-							Name:      new("test.tfplan"),
-							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 12, 10, 0, 0, 0, time.UTC)},
+							ID:          new(int64(10)),
+							Name:        new("test.tfplan"),
+							CreatedAt:   &githubv3.Timestamp{Time: time.Date(2025, 2, 12, 10, 0, 0, 0, time.UTC)},
+							WorkflowRun: thisRepositoryRun,
 						},
 					},
 				}, &githubv3.Response{
@@ -1506,9 +1525,10 @@ func TestGithub_MultiGetArtifactsByNames(t *testing.T) {
 				}).Return(&githubv3.ArtifactList{
 					Artifacts: []*githubv3.Artifact{
 						{
-							ID:        new(int64(20)),
-							Name:      new("test.tfplan"),
-							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC)},
+							ID:          new(int64(20)),
+							Name:        new("test.tfplan"),
+							CreatedAt:   &githubv3.Timestamp{Time: time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC)},
+							WorkflowRun: thisRepositoryRun,
 						},
 					},
 				}, &githubv3.Response{
@@ -1520,6 +1540,65 @@ func TestGithub_MultiGetArtifactsByNames(t *testing.T) {
 					ID:        20,
 					Name:      "test.tfplan",
 					CreatedAt: time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC),
+				},
+			},
+			expectErr: nil,
+		},
+		{
+			// A pull request from a fork can upload an artifact under the name of a plan file.
+			name: "artifacts uploaded by runs for forks are ignored",
+			args: args{
+				names: []string{"test.tfplan", "fork-only.tfplan"},
+			},
+			prepare: func(ctx context.Context, m *mock, t *testing.T) {
+				m.actions.EXPECT().ListArtifacts(ctx, "test-owner", "test-repo", &githubv3.ListArtifactsOptions{
+					ListOptions: githubv3.ListOptions{
+						Page:    0,
+						PerPage: 100,
+					},
+				}).Return(&githubv3.ArtifactList{
+					Artifacts: []*githubv3.Artifact{
+						{
+							ID:          new(int64(10)),
+							Name:        new("test.tfplan"),
+							CreatedAt:   &githubv3.Timestamp{Time: time.Date(2025, 2, 12, 10, 0, 0, 0, time.UTC)},
+							WorkflowRun: thisRepositoryRun,
+						},
+						{
+							// Newer than the plan file of this repository.
+							ID:          new(int64(30)),
+							Name:        new("test.tfplan"),
+							CreatedAt:   &githubv3.Timestamp{Time: time.Date(2025, 2, 16, 12, 0, 0, 0, time.UTC)},
+							WorkflowRun: forkRun,
+						},
+						{
+							ID:          new(int64(40)),
+							Name:        new("fork-only.tfplan"),
+							CreatedAt:   &githubv3.Timestamp{Time: time.Date(2025, 2, 16, 12, 0, 0, 0, time.UTC)},
+							WorkflowRun: forkRun,
+						},
+						{
+							// The run's repositories are unknown.
+							ID:        new(int64(50)),
+							Name:      new("test.tfplan"),
+							CreatedAt: &githubv3.Timestamp{Time: time.Date(2025, 2, 17, 12, 0, 0, 0, time.UTC)},
+						},
+						{
+							ID:          new(int64(60)),
+							Name:        new("test.tfplan"),
+							CreatedAt:   &githubv3.Timestamp{Time: time.Date(2025, 2, 17, 12, 0, 0, 0, time.UTC)},
+							WorkflowRun: &githubv3.ArtifactWorkflowRun{ID: new(int64(3)), RepositoryID: new(int64(100))},
+						},
+					},
+				}, &githubv3.Response{
+					NextPage: 0,
+				}, nil)
+			},
+			expect: Artifacts{
+				"test.tfplan": &Artifact{
+					ID:        10,
+					Name:      "test.tfplan",
+					CreatedAt: time.Date(2025, 2, 12, 10, 0, 0, 0, time.UTC),
 				},
 			},
 			expectErr: nil,
