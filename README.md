@@ -13,6 +13,7 @@ mu plans your Terraform changes when a pull request is opened, posts the plan as
 - [Locks](#locks)
 - [Results](#results)
 - [Action inputs and outputs](#action-inputs-and-outputs)
+- [Encrypting plan files](#encrypting-plan-files)
 - [Security](#security)
 - [Limitations](#limitations)
 - [Troubleshooting](#troubleshooting)
@@ -27,6 +28,7 @@ mu plans your Terraform changes when a pull request is opened, posts the plan as
 - **Readable results**: plan and apply results are posted as comments with a colored diff. Outdated result comments are minimized, and long output is split across several comments.
 - **Commit statuses** per project and command, and the full Terraform log in the job summary.
 - **Required approvals** before `mu apply`, per project.
+- **Encrypted plan files** (optional): with a shared key in an environment variable, plan files are encrypted before they are uploaded as artifacts.
 - **Terraform version per project**, installed automatically.
 
 ## How it works
@@ -401,10 +403,46 @@ mu only minimizes its own earlier comments when it posts as `github-actions`, th
 
 `mode` is `plan` or `apply`. Read it in a later step with `fromJSON(steps.mu.outputs.projects)`.
 
+## Encrypting plan files
+
+Plan files can contain secrets, and anyone with read access to the repository can download its Actions artifacts. Set the `MU_PLAN_ENCRYPTION_KEY` environment variable to have mu encrypt plan files with that key before they are uploaded.
+
+1. Generate a random key and save it as an Actions secret, for example `MU_PLAN_ENCRYPTION_KEY`:
+
+   ```sh
+   openssl rand -base64 32
+   ```
+
+2. Pass the secret to the mu step as an environment variable. The `env:` of the job works too.
+
+   ```yaml
+   - name: "mu"
+     id: mu
+     uses: yu-icchi/mu@v0
+     with:
+       config_path: .github/mu.yaml
+     env:
+       MU_PLAN_ENCRYPTION_KEY: ${{ secrets.MU_PLAN_ENCRYPTION_KEY }}
+   ```
+
+The run log shows `plan file encryption: enabled` when mu picked up the key.
+
+How it works:
+
+- After `terraform plan`, mu encrypts the plan file into `<project>_<workspace>_<number>.tfplan.age`, deletes the plain plan file, and uploads only the encrypted one. The artifact name does not change.
+- `mu apply` decrypts the downloaded file, applies it, and then deletes both the encrypted and the decrypted file.
+- The encryption is authenticated. A plan file encrypted with another key, or changed after `mu plan`, is not applied. While the key is set, `mu apply` also refuses plan files that are not encrypted, so the plan that is applied is always one that mu encrypted with this key.
+- mu removes `MU_PLAN_ENCRYPTION_KEY` from its environment when it starts, so Terraform, providers and the pull request's code do not inherit it. For the same reason, the [configuration file](#environment-variables) cannot reference it.
+- Files are in the [age](https://age-encryption.org) format, with the key as the passphrase (scrypt and ChaCha20-Poly1305). Deriving the key with scrypt takes about a second each time a plan file is encrypted or decrypted.
+
+To read an encrypted plan yourself, download and unzip the artifact, then run `age --decrypt -o plan.tfplan <file>.tfplan.age` and enter the key as the passphrase. `terraform show plan.tfplan` in the initialized project directory prints the plan.
+
+When you set, change or remove the key, plan files made before cannot be applied: `mu apply` explains why and asks you to run `mu plan` again. Use the same key in every workflow that runs mu for the repository, since a plan made by one run is applied by another.
+
 ## Security
 
 - **Who can run commands.** `issue_comment` workflows run with your repository's secrets and a write token, and mu runs Terraform on the pull request's code. Terraform can run arbitrary code during `plan` (providers, external data sources), so anyone who can trigger mu can use your credentials. In public repositories, limit comment commands to trusted users as the [workflow](#workflow) above does with `author_association`, and read pull requests from forks before commenting `mu plan` on them.
-- **Plan files contain sensitive values.** Plan files can include secrets in plain text, and Actions artifacts can be downloaded by anyone with read access to the repository. mu deletes a plan file when it is applied, when `mu unlock` runs and when the pull request is closed. Other plan files expire with the repository's artifact retention period.
+- **Plan files contain sensitive values.** Plan files can include secrets in plain text, and Actions artifacts can be downloaded by anyone with read access to the repository. Set `MU_PLAN_ENCRYPTION_KEY` to [encrypt them](#encrypting-plan-files). mu deletes a plan file when it is applied, when `mu unlock` runs and when the pull request is closed. Other plan files expire with the repository's artifact retention period.
 - **Pin the action.** Use a tag such as `v0.0.10` or a commit SHA when you need to control upgrades.
 
 ## Limitations
@@ -421,6 +459,9 @@ mu only minimizes its own earlier comments when it posts as `github-actions`, th
 | `This project is currently locked by PR: #N` | Another pull request holds the [project lock](#project-lock). Finish or close it, run `mu unlock` there, or delete the `mu_lock_<project>` label. |
 | `The operation was canceled because #N is currently in progress` | Another mu command is running on this pull request. If none is running, delete the `mu_in_progress_<number>` label or comment `mu unlock`. |
 | `The plan file for the ... project is not in the Actions Artifacts` | The plan was already applied, removed by `mu unlock` or `mu import`, or has expired. Run `mu plan` again. |
+| `The plan file for the ... project is encrypted, but MU_PLAN_ENCRYPTION_KEY is not set` | The plan was made with [encryption](#encrypting-plan-files), but the run that applies it has no key, for example because the secret is not passed to this workflow or the key was removed. Pass the key, or run `mu plan` again. |
+| `The plan file for the ... project is not encrypted, but MU_PLAN_ENCRYPTION_KEY is set` | The plan was made before the key was set. Run `mu plan` again. |
+| `Could not decrypt the plan file for the ... project` | The plan was encrypted with another key, for example before the key was changed, or the artifact was changed after `mu plan`. Run `mu plan` again. |
 | `There is no project to run mu plan on.`, `There is no project to plan.` or `The specified project could not be found.` | No project matches the changed files, no target is in the workspace given with `-w`, or the pull request does not change the project named with `-p` (no changed file matches its `plan.paths` or is under its `dir`). |
 | `Please limit to one target project.` | `mu import` and `mu state rm` work on one project at a time. Add `-p PROJECT`. |
 | `At least N approvals are required before running mu apply.` | The project has `apply.require_approvals`. Get the approving reviews and comment `mu apply` again. |
