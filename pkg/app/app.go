@@ -45,6 +45,9 @@ type App struct {
 	planEncryptor *encryption.Encryptor
 	// masker masks sensitive values in the output of Terraform. nil masks nothing.
 	masker *mask.Masker
+	// planRetentionDays is the number of days to keep plan files in the artifacts. 0 keeps them
+	// for the repository's artifact retention period.
+	planRetentionDays int
 }
 
 type Params struct {
@@ -61,6 +64,9 @@ type Params struct {
 	PlanEncryptor *encryption.Encryptor
 	// Masker masks sensitive values in the output of Terraform. nil masks nothing.
 	Masker *mask.Masker
+	// PlanRetentionDays is the number of days to keep plan files in the artifacts. 0 keeps them
+	// for the repository's artifact retention period.
+	PlanRetentionDays int
 }
 
 func New(params *Params) *App {
@@ -80,6 +86,7 @@ func New(params *Params) *App {
 		release:                 params.Release,
 		planEncryptor:           params.PlanEncryptor,
 		masker:                  params.Masker,
+		planRetentionDays:       params.PlanRetentionDays,
 	}
 }
 

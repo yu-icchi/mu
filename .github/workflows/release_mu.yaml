@@ -27,6 +27,7 @@ jobs:
       contents: write
     outputs:
       version: ${{ steps.get_version.outputs.version }}
+      sha256: ${{ steps.checksum.outputs.sha256 }}
     steps:
       - name: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -70,6 +71,14 @@ jobs:
           DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           make build-linux-x86_64 VERSION=$VERSION COMMIT=$GITHUB_SHA DATE=$DATE
           make build-linux-arm64 VERSION=$VERSION COMMIT=$GITHUB_SHA DATE=$DATE
+      # action.yaml pins the x86_64 build, which is the one it installs, by this checksum.
+      - name: checksum
+        id: checksum
+        run: |
+          set -euo pipefail
+          sha256=$(sha256sum ./bin/mu_Linux_x86_64.tar.gz | cut -d ' ' -f 1)
+          echo "sha256=${sha256}" >> "$GITHUB_OUTPUT"
+          echo "::notice::mu_Linux_x86_64.tar.gz: sha256 ${sha256}"
       - name: Create GitHub Release
         if: github.event_name == 'push' || !inputs.dry_run
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
@@ -100,6 +109,9 @@ jobs:
         id: bump
         env:
           VERSION: ${{ needs.release.outputs.version }}
+          SHA256: ${{ needs.release.outputs.sha256 }}
+          VERIFY_RELEASE: ${{ github.event_name == 'push' || !inputs.dry_run }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -125,7 +137,28 @@ jobs:
             echo "::notice::skip: action.yaml uses ${current}, which is newer than ${VERSION}"
             exit 0
           fi
+          if ! [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::invalid checksum of the build: '${SHA256}'"
+            exit 1
+          fi
+          # Pin what users will download: the published asset must be the build checksummed above.
+          if [ "$VERIFY_RELEASE" = "true" ]; then
+            dir="${RUNNER_TEMP}/mu-release"
+            gh release download "mu/${VERSION}" --repo "$GITHUB_REPOSITORY" --pattern mu_Linux_x86_64.tar.gz --dir "$dir" --clobber
+            published=$(sha256sum "${dir}/mu_Linux_x86_64.tar.gz" | cut -d ' ' -f 1)
+            if [ "$published" != "$SHA256" ]; then
+              echo "::error::the published mu_Linux_x86_64.tar.gz of mu/${VERSION} (${published}) is not the build (${SHA256})"
+              exit 1
+            fi
+          fi
+          sha_pattern='^( +SHA256: )"([0-9a-f]{64})"$'
+          sha_count=$(grep -cE "$sha_pattern" action.yaml || true)
+          if [ "$sha_count" -ne 1 ]; then
+            echo "::error::expected exactly one SHA256 line in action.yaml, found ${sha_count}"
+            exit 1
+          fi
           sed -i -E "s/${pattern}/\1\"${VERSION}\"/" action.yaml
+          sed -i -E "s/${sha_pattern}/\1\"${SHA256}\"/" action.yaml
           git diff -- action.yaml
           echo "changed=true" >> "$GITHUB_OUTPUT"
       - name: create pull request

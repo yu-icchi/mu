@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -38,7 +39,8 @@ func main() {
 
 	owner := action.Owner()
 	repo := action.Repo()
-	token := action.Input("github_token")
+	// The token can write to the repository, so keep it from Terraform and the pull request's code.
+	token := action.TakeInput("github_token")
 	if token == "" {
 		action.Failed("invalid github_token")
 	}
@@ -52,6 +54,10 @@ func main() {
 	disableSummaryLog, err := strconv.ParseBool(action.Input("disable_summary_log"))
 	if err != nil {
 		action.Failed("invalid disable_summary_log")
+	}
+	planRetentionDays, err := parsePlanRetentionDays(action.Input("plan_retention_days"))
+	if err != nil {
+		action.Failed(fmt.Sprintf("invalid plan_retention_days: %s", err))
 	}
 	allowCommands := strings.Split(strings.ToLower(action.Input("allow_commands")), ",")
 	emojiReaction := action.Input("emoji_reaction")
@@ -79,6 +85,7 @@ func main() {
 		EmojiReaction:           emojiReaction,
 		PlanEncryptor:           planEncryptor,
 		Masker:                  masker,
+		PlanRetentionDays:       planRetentionDays,
 		Release: &app.Release{
 			Version: version,
 			Commit:  commit,
@@ -124,4 +131,24 @@ func newMasker() (*mask.Masker, error) {
 		_, _ = fmt.Fprintf(os.Stdout, "masks: %s is empty or not set, so it masks nothing\n", name)
 	}
 	return masker, nil
+}
+
+var errNegativeRetentionDays = errors.New("must not be negative")
+
+// parsePlanRetentionDays parses the number of days to keep plan files. Empty and 0 keep them
+// for the repository's artifact retention period; actions/upload-artifact caps the value at
+// the longest period the repository allows.
+func parsePlanRetentionDays(s string) (int, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, nil
+	}
+	days, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, err
+	}
+	if days < 0 {
+		return 0, fmt.Errorf("%d: %w", days, errNegativeRetentionDays)
+	}
+	return days, nil
 }

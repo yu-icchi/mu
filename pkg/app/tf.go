@@ -83,9 +83,10 @@ func (a *App) executeTerraformAutoPlan(
 	_ = a.action.Output("projects", string(outputProjectsStr))
 
 	err = artifact.UploadArtifacts(&artifact.UploadArtifactParams{
-		Version:   a.uploadArtifactVersion,
-		Dir:       a.uploadArtifactDir,
-		Artifacts: artifacts,
+		Version:       a.uploadArtifactVersion,
+		Dir:           a.uploadArtifactDir,
+		Artifacts:     artifacts,
+		RetentionDays: a.planRetentionDays,
 	})
 	if err != nil {
 		return err
@@ -186,9 +187,10 @@ func (a *App) executeTerraformPlan(
 	_ = a.action.Output("projects", string(outputProjectsStr))
 
 	err = artifact.UploadArtifacts(&artifact.UploadArtifactParams{
-		Version:   a.uploadArtifactVersion,
-		Dir:       a.uploadArtifactDir,
-		Artifacts: artifacts,
+		Version:       a.uploadArtifactVersion,
+		Dir:           a.uploadArtifactDir,
+		Artifacts:     artifacts,
+		RetentionDays: a.planRetentionDays,
 	})
 	if err != nil {
 		return err

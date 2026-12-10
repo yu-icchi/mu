@@ -98,6 +98,13 @@ type File struct {
 type Review struct {
 	UserLogin string
 	State     string
+	// CanPush is whether the reviewer has write access to the repository. Anyone can review a
+	// pull request in a public repository, but only reviews by people with write access count.
+	CanPush bool
+	// CommitSHA is the commit that the review was submitted on.
+	CommitSHA string
+	// SubmittedAt is when the review was submitted.
+	SubmittedAt time.Time
 }
 
 type Reviews []*Review
@@ -109,16 +116,21 @@ const (
 	reviewDismissed        = "DISMISSED"
 )
 
-// Approves returns the number of reviewers whose latest review approves the pull request.
-// rs must be in chronological order, as GitHub returns reviews. As on GitHub, a comment
+// Approves returns the number of reviewers with write access to the repository whose latest
+// review approves the pull request at commit sha, the head of the pull request. An approval of
+// an earlier commit does not count, since the reviewer has not seen the commits after it.
+// rs must be in chronological order, as ListReviews returns them. As on GitHub, a comment
 // does not change a reviewer's approval, while a later change request or a dismissed
 // approval withdraws it.
-func (rs Reviews) Approves() int {
+func (rs Reviews) Approves(sha string) int {
 	approved := make(map[string]bool, len(rs))
 	for _, r := range rs {
+		if !r.CanPush || r.UserLogin == "" {
+			continue
+		}
 		switch strings.ToUpper(r.State) {
 		case reviewApproved:
-			approved[r.UserLogin] = true
+			approved[r.UserLogin] = sha != "" && r.CommitSHA == sha
 		case reviewChangesRequested, reviewDismissed:
 			approved[r.UserLogin] = false
 		}
@@ -278,39 +290,66 @@ func (g *github) GetLabel(ctx context.Context, label string) (*Label, error) {
 	}, nil
 }
 
-func (g *github) ListReviews(ctx context.Context, number int) (Reviews, error) {
-	var page int
-	reviews := make(Reviews, 0, 10)
-	for {
-		pullRequestReviews, nextPage, err := g.listReviews(ctx, number, page)
-		if err != nil {
-			return nil, err
-		}
-		for _, pullRequestReview := range pullRequestReviews {
-			review := &Review{
-				UserLogin: pullRequestReview.GetUser().GetLogin(),
-				State:     pullRequestReview.GetState(),
-			}
-			reviews = append(reviews, review)
-		}
-		if nextPage == 0 {
-			break
-		}
-		page = nextPage
+// reviewNode is a pull request review as the GraphQL API returns it.
+type reviewNode struct {
+	Author struct {
+		Login string
 	}
-	return reviews, nil
+	State                     string
+	AuthorCanPushToRepository bool
+	Commit                    struct {
+		Oid string
+	}
+	SubmittedAt githubv4.DateTime
 }
 
-func (g *github) listReviews(ctx context.Context, number, page int) ([]*githubv3.PullRequestReview, int, error) {
-	opt := &githubv3.ListOptions{
-		Page:    page,
-		PerPage: 100,
+// ListReviews returns the submitted reviews of pull request number, oldest first.
+// It uses the GraphQL API, which tells whether each reviewer has write access.
+func (g *github) ListReviews(ctx context.Context, number int) (Reviews, error) {
+	variables := map[string]any{
+		"repositoryOwner": githubv4.String(g.owner),
+		"repositoryName":  githubv4.String(g.repo),
+		"number":          githubv4.Int(number),    // #nosec G115
+		"reviewsCursor":   (*githubv4.String)(nil), // Null after argument to get first page.
 	}
-	pullRequestReviews, resp, err := g.pullRequests.ListReviews(ctx, g.owner, g.repo, number, opt)
-	if err != nil {
-		return nil, 0, err
+	reviews := make(Reviews, 0, 10)
+	for {
+		var q struct {
+			Repository struct {
+				PullRequest struct {
+					Reviews struct {
+						Nodes    []reviewNode
+						PageInfo struct {
+							EndCursor   githubv4.String
+							HasNextPage bool
+						}
+					} `graphql:"reviews(first: 100, after: $reviewsCursor)"`
+				} `graphql:"pullRequest(number: $number)"`
+			} `graphql:"repository(owner: $repositoryOwner, name: $repositoryName)"`
+		}
+		if err := g.graphQL.Query(ctx, &q, variables); err != nil {
+			return nil, err
+		}
+		for _, node := range q.Repository.PullRequest.Reviews.Nodes {
+			reviews = append(reviews, &Review{
+				UserLogin:   node.Author.Login,
+				State:       node.State,
+				CanPush:     node.AuthorCanPushToRepository,
+				CommitSHA:   node.Commit.Oid,
+				SubmittedAt: node.SubmittedAt.Time,
+			})
+		}
+		pageInfo := q.Repository.PullRequest.Reviews.PageInfo
+		if !pageInfo.HasNextPage {
+			break
+		}
+		variables["reviewsCursor"] = githubv4.NewString(pageInfo.EndCursor)
 	}
-	return pullRequestReviews, resp.NextPage, nil
+	// Approves relies on the order, so do not depend on the order of the API.
+	slices.SortStableFunc(reviews, func(a, b *Review) int {
+		return a.SubmittedAt.Compare(b.SubmittedAt)
+	})
+	return reviews, nil
 }
 
 type Comment struct {
