@@ -3,6 +3,7 @@ package github
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -407,99 +408,78 @@ func TestGithub_GetLabel(t *testing.T) {
 
 func TestGithub_ListReviews(t *testing.T) {
 	t.Parallel()
-	type args struct {
-		number int
+	// respond answers a GraphQL query with a reviews page, as the API would.
+	respond := func(t *testing.T, cursor *githubv4.String, page string) func(context.Context, any, map[string]any) error {
+		t.Helper()
+		return func(_ context.Context, query any, variables map[string]any) error {
+			assert.Equal(t, githubv4.String("test-owner"), variables["repositoryOwner"])
+			assert.Equal(t, githubv4.String("test-repo"), variables["repositoryName"])
+			assert.Equal(t, githubv4.Int(1), variables["number"])
+			assert.Equal(t, cursor, variables["reviewsCursor"])
+			return json.Unmarshal([]byte(page), query)
+		}
+	}
+	at := func(hour int) time.Time {
+		return time.Date(2026, 12, 10, hour, 0, 0, 0, time.UTC)
 	}
 	tests := []struct {
 		name      string
-		args      args
 		prepare   prepare
 		expect    Reviews
 		expectErr error
 	}{
 		{
-			name: "success",
-			args: args{
-				number: 1,
-			},
+			name: "success: sorted by submission, with write access and commits",
 			prepare: func(ctx context.Context, m *mock, t *testing.T) {
-				m.pullRequest.EXPECT().ListReviews(ctx, "test-owner", "test-repo", 1, &githubv3.ListOptions{
-					Page:    0,
-					PerPage: 100,
-				}).Return([]*githubv3.PullRequestReview{
-					{
-						User: &githubv3.User{
-							Login: new("user"),
-						},
-						State: new("APPROVED"),
-					},
-				}, &githubv3.Response{
-					NextPage: 0,
-				}, nil)
+				m.graphQL.EXPECT().Query(ctx, gomock.Any(), gomock.Any()).DoAndReturn(respond(t, nil, `{
+					"repository": {"pullRequest": {"reviews": {
+						"nodes": [
+							{"author": {"login": "bob"}, "state": "APPROVED", "authorCanPushToRepository": true,
+							 "commit": {"oid": "head"}, "submittedAt": "2026-12-10T12:00:00Z"},
+							{"author": {"login": "stranger"}, "state": "APPROVED", "authorCanPushToRepository": false,
+							 "commit": {"oid": "head"}, "submittedAt": "2026-12-10T10:00:00Z"},
+							{"author": null, "state": "APPROVED", "authorCanPushToRepository": false,
+							 "commit": null, "submittedAt": "2026-12-10T11:00:00Z"}
+						],
+						"pageInfo": {"endCursor": "c1", "hasNextPage": false}
+					}}}
+				}`))
 			},
 			expect: Reviews{
-				{
-					UserLogin: "user",
-					State:     "APPROVED",
-				},
+				{UserLogin: "stranger", State: "APPROVED", CanPush: false, CommitSHA: "head", SubmittedAt: at(10)},
+				{UserLogin: "", State: "APPROVED", CanPush: false, CommitSHA: "", SubmittedAt: at(11)},
+				{UserLogin: "bob", State: "APPROVED", CanPush: true, CommitSHA: "head", SubmittedAt: at(12)},
 			},
-			expectErr: nil,
 		},
 		{
 			name: "success: next page",
-			args: args{
-				number: 1,
-			},
 			prepare: func(ctx context.Context, m *mock, t *testing.T) {
-				m.pullRequest.EXPECT().ListReviews(ctx, "test-owner", "test-repo", 1, &githubv3.ListOptions{
-					Page:    0,
-					PerPage: 100,
-				}).Return([]*githubv3.PullRequestReview{
-					{
-						User: &githubv3.User{
-							Login: new("user"),
-						},
-						State: new("APPROVED"),
-					},
-				}, &githubv3.Response{
-					NextPage: 100,
-				}, nil)
-				m.pullRequest.EXPECT().ListReviews(ctx, "test-owner", "test-repo", 1, &githubv3.ListOptions{
-					Page:    100,
-					PerPage: 100,
-				}).Return([]*githubv3.PullRequestReview{
-					{
-						User: &githubv3.User{
-							Login: new("user"),
-						},
-						State: new("APPROVED"),
-					},
-				}, &githubv3.Response{
-					NextPage: 0,
-				}, nil)
+				gomock.InOrder(
+					m.graphQL.EXPECT().Query(ctx, gomock.Any(), gomock.Any()).DoAndReturn(respond(t, nil, `{
+						"repository": {"pullRequest": {"reviews": {
+							"nodes": [{"author": {"login": "alice"}, "state": "APPROVED", "authorCanPushToRepository": true,
+								"commit": {"oid": "old"}, "submittedAt": "2026-12-10T10:00:00Z"}],
+							"pageInfo": {"endCursor": "c1", "hasNextPage": true}
+						}}}
+					}`)),
+					m.graphQL.EXPECT().Query(ctx, gomock.Any(), gomock.Any()).DoAndReturn(respond(t, githubv4.NewString("c1"), `{
+						"repository": {"pullRequest": {"reviews": {
+							"nodes": [{"author": {"login": "alice"}, "state": "CHANGES_REQUESTED", "authorCanPushToRepository": true,
+								"commit": {"oid": "head"}, "submittedAt": "2026-12-10T11:00:00Z"}],
+							"pageInfo": {"endCursor": "c2", "hasNextPage": false}
+						}}}
+					}`)),
+				)
 			},
 			expect: Reviews{
-				{
-					UserLogin: "user",
-					State:     "APPROVED",
-				},
-				{
-					UserLogin: "user",
-					State:     "APPROVED",
-				},
+				{UserLogin: "alice", State: "APPROVED", CanPush: true, CommitSHA: "old", SubmittedAt: at(10)},
+				{UserLogin: "alice", State: "CHANGES_REQUESTED", CanPush: true, CommitSHA: "head", SubmittedAt: at(11)},
 			},
-			expectErr: nil,
 		},
 		{
 			name: "failure",
-			args: args{
-				number: 1,
-			},
 			prepare: func(ctx context.Context, m *mock, t *testing.T) {
-				m.pullRequest.EXPECT().ListReviews(ctx, "test-owner", "test-repo", 1, &githubv3.ListOptions{
-					Page:    0,
-					PerPage: 100,
-				}).Return(nil, nil, assert.AnError)
+				m.graphQL.EXPECT().Query(ctx, gomock.Any(), gomock.Any()).Return(assert.AnError)
 			},
 			expect:    nil,
 			expectErr: assert.AnError,
@@ -509,12 +489,11 @@ func TestGithub_ListReviews(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
-			defer ctrl.Finish()
 			m := newMock(ctrl)
 			ctx := context.Background()
 			tt.prepare(ctx, m, t)
 			gh := newTestGithub(m)
-			reviews, err := gh.ListReviews(ctx, tt.args.number)
+			reviews, err := gh.ListReviews(ctx, 1)
 			require.ErrorIs(t, err, tt.expectErr)
 			require.Equal(t, tt.expect, reviews)
 		})
@@ -536,80 +515,119 @@ func TestReviews_Approves(t *testing.T) {
 		{
 			name: "one approval",
 			reviews: Reviews{
-				{UserLogin: "alice", State: "APPROVED"},
+				{UserLogin: "alice", State: "APPROVED", CanPush: true, CommitSHA: "head"},
 			},
 			expect: 1,
 		},
 		{
 			name: "state is compared case-insensitively",
 			reviews: Reviews{
-				{UserLogin: "alice", State: "approved"},
+				{UserLogin: "alice", State: "approved", CanPush: true, CommitSHA: "head"},
 			},
 			expect: 1,
 		},
 		{
 			name: "approvals from different reviewers",
 			reviews: Reviews{
-				{UserLogin: "alice", State: "APPROVED"},
-				{UserLogin: "bob", State: "APPROVED"},
+				{UserLogin: "alice", State: "APPROVED", CanPush: true, CommitSHA: "head"},
+				{UserLogin: "bob", State: "APPROVED", CanPush: true, CommitSHA: "head"},
 			},
 			expect: 2,
 		},
 		{
 			name: "the same reviewer approving twice counts once",
 			reviews: Reviews{
-				{UserLogin: "alice", State: "APPROVED"},
-				{UserLogin: "alice", State: "APPROVED"},
+				{UserLogin: "alice", State: "APPROVED", CanPush: true, CommitSHA: "head"},
+				{UserLogin: "alice", State: "APPROVED", CanPush: true, CommitSHA: "head"},
 			},
 			expect: 1,
 		},
 		{
 			name: "a later change request withdraws the approval",
 			reviews: Reviews{
-				{UserLogin: "alice", State: "APPROVED"},
-				{UserLogin: "alice", State: "CHANGES_REQUESTED"},
+				{UserLogin: "alice", State: "APPROVED", CanPush: true, CommitSHA: "head"},
+				{UserLogin: "alice", State: "CHANGES_REQUESTED", CanPush: true, CommitSHA: "head"},
 			},
 			expect: 0,
 		},
 		{
 			name: "an approval after a change request counts",
 			reviews: Reviews{
-				{UserLogin: "alice", State: "CHANGES_REQUESTED"},
-				{UserLogin: "alice", State: "APPROVED"},
+				{UserLogin: "alice", State: "CHANGES_REQUESTED", CanPush: true, CommitSHA: "head"},
+				{UserLogin: "alice", State: "APPROVED", CanPush: true, CommitSHA: "head"},
 			},
 			expect: 1,
 		},
 		{
 			name: "a later comment keeps the approval",
 			reviews: Reviews{
-				{UserLogin: "alice", State: "APPROVED"},
-				{UserLogin: "alice", State: "COMMENTED"},
+				{UserLogin: "alice", State: "APPROVED", CanPush: true, CommitSHA: "head"},
+				{UserLogin: "alice", State: "COMMENTED", CanPush: true, CommitSHA: "head"},
 			},
 			expect: 1,
 		},
 		{
 			name: "a dismissed approval does not count",
 			reviews: Reviews{
-				{UserLogin: "alice", State: "DISMISSED"},
+				{UserLogin: "alice", State: "DISMISSED", CanPush: true, CommitSHA: "head"},
 			},
 			expect: 0,
 		},
 		{
 			name: "comments and pending reviews are not approvals",
 			reviews: Reviews{
-				{UserLogin: "alice", State: "COMMENTED"},
-				{UserLogin: "bob", State: "PENDING"},
+				{UserLogin: "alice", State: "COMMENTED", CanPush: true, CommitSHA: "head"},
+				{UserLogin: "bob", State: "PENDING", CanPush: true, CommitSHA: "head"},
+			},
+			expect: 0,
+		},
+		{
+			// Anyone can approve a pull request in a public repository.
+			name: "an approval by a reviewer without write access does not count",
+			reviews: Reviews{
+				{UserLogin: "stranger", State: "APPROVED", CanPush: false, CommitSHA: "head"},
+			},
+			expect: 0,
+		},
+		{
+			name: "an approval of an earlier commit does not count",
+			reviews: Reviews{
+				{UserLogin: "alice", State: "APPROVED", CanPush: true, CommitSHA: "old"},
+			},
+			expect: 0,
+		},
+		{
+			name: "a comment on the latest commit does not renew an approval of an earlier commit",
+			reviews: Reviews{
+				{UserLogin: "alice", State: "APPROVED", CanPush: true, CommitSHA: "old"},
+				{UserLogin: "alice", State: "COMMENTED", CanPush: true, CommitSHA: "head"},
+			},
+			expect: 0,
+		},
+		{
+			name: "approving the latest commit again counts",
+			reviews: Reviews{
+				{UserLogin: "alice", State: "APPROVED", CanPush: true, CommitSHA: "old"},
+				{UserLogin: "alice", State: "APPROVED", CanPush: true, CommitSHA: "head"},
+			},
+			expect: 1,
+		},
+		{
+			// GitHub shows reviews of deleted accounts without an author.
+			name: "an approval without a reviewer does not count",
+			reviews: Reviews{
+				{UserLogin: "", State: "APPROVED", CanPush: true, CommitSHA: "head"},
 			},
 			expect: 0,
 		},
 		{
 			name: "mixed reviewers",
 			reviews: Reviews{
-				{UserLogin: "alice", State: "APPROVED"},
-				{UserLogin: "bob", State: "APPROVED"},
-				{UserLogin: "carol", State: "COMMENTED"},
-				{UserLogin: "bob", State: "CHANGES_REQUESTED"},
-				{UserLogin: "carol", State: "APPROVED"},
+				{UserLogin: "alice", State: "APPROVED", CanPush: true, CommitSHA: "head"},
+				{UserLogin: "bob", State: "APPROVED", CanPush: true, CommitSHA: "head"},
+				{UserLogin: "carol", State: "COMMENTED", CanPush: true, CommitSHA: "head"},
+				{UserLogin: "bob", State: "CHANGES_REQUESTED", CanPush: true, CommitSHA: "head"},
+				{UserLogin: "carol", State: "APPROVED", CanPush: true, CommitSHA: "head"},
 			},
 			expect: 2,
 		},
@@ -617,7 +635,7 @@ func TestReviews_Approves(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.expect, tt.reviews.Approves())
+			assert.Equal(t, tt.expect, tt.reviews.Approves("head"))
 		})
 	}
 }

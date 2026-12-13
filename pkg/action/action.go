@@ -10,10 +10,24 @@ import (
 )
 
 func Input(name string) string {
+	return os.Getenv(inputEnv(name))
+}
+
+// TakeInput returns the input name, like Input, and removes it from the environment, so that
+// the child processes of mu, such as Terraform and the code of the pull request it runs, do
+// not inherit it. Use it for secrets such as tokens.
+func TakeInput(name string) string {
+	env := inputEnv(name)
+	value := os.Getenv(env)
+	_ = os.Unsetenv(env)
+	return value
+}
+
+func inputEnv(name string) string {
 	const prefix = "INPUT_"
 	name = strings.ToUpper(name)
 	name = strings.ReplaceAll(name, " ", "_")
-	return os.Getenv(prefix + name)
+	return prefix + name
 }
 
 func Failed(msg string) {

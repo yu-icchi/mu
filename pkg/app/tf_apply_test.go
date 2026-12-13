@@ -811,15 +811,48 @@ func TestApp_tfApply(t *testing.T) {
 				},
 				// alice approved twice and bob withdrew his approval: one approval in total.
 				reviews: github.Reviews{
-					{UserLogin: "alice", State: "APPROVED"},
-					{UserLogin: "bob", State: "APPROVED"},
-					{UserLogin: "alice", State: "APPROVED"},
-					{UserLogin: "bob", State: "CHANGES_REQUESTED"},
+					{UserLogin: "alice", State: "APPROVED", CanPush: true, CommitSHA: "test-sha"},
+					{UserLogin: "bob", State: "APPROVED", CanPush: true, CommitSHA: "test-sha"},
+					{UserLogin: "alice", State: "APPROVED", CanPush: true, CommitSHA: "test-sha"},
+					{UserLogin: "bob", State: "CHANGES_REQUESTED", CanPush: true, CommitSHA: "test-sha"},
 				},
 			},
 			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
 				m.github.EXPECT().CreateIssueComment(ctx, 1,
-					":x: At least 2 approvals are required before running `mu apply`.").Return(nil)
+					":x: At least 2 approvals are required before running `mu apply`. "+
+						"Only approvals of the latest commit (test-sha) by people with write access to the repository count.").Return(nil)
+				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
+					Sha:       "test-sha",
+					Status:    github.FailureStatus,
+					TargetURL: "https://github.com/test/mu/actions/runs/test-run-id",
+					Desc:      "failed.",
+					Context:   "mu/apply: test",
+				}).Return(nil)
+			},
+			expectErr: errApprovalsRequired,
+		},
+		{
+			name: "approvals by people without write access or of an earlier commit do not count",
+			args: args{
+				ctx:   context.Background(),
+				prNum: 1,
+				sha:   "test-sha",
+				cfg:   &projectRequiringApprovals,
+				artifact: &github.Artifact{
+					ID:   1,
+					Name: "mu_test",
+				},
+				reviews: github.Reviews{
+					// Anyone can approve a pull request in a public repository.
+					{UserLogin: "stranger1", State: "APPROVED", CanPush: false, CommitSHA: "test-sha"},
+					{UserLogin: "stranger2", State: "APPROVED", CanPush: false, CommitSHA: "test-sha"},
+					// alice approved before the latest commit was pushed.
+					{UserLogin: "alice", State: "APPROVED", CanPush: true, CommitSHA: "old-sha"},
+					{UserLogin: "bob", State: "APPROVED", CanPush: true, CommitSHA: "test-sha"},
+				},
+			},
+			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
+				m.github.EXPECT().CreateIssueComment(ctx, 1, gomock.Any()).Return(nil)
 				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
 					Sha:       "test-sha",
 					Status:    github.FailureStatus,
@@ -840,9 +873,9 @@ func TestApp_tfApply(t *testing.T) {
 				cfg:      &projectRequiringApprovals,
 				artifact: nil,
 				reviews: github.Reviews{
-					{UserLogin: "alice", State: "APPROVED"},
-					{UserLogin: "bob", State: "COMMENTED"},
-					{UserLogin: "bob", State: "APPROVED"},
+					{UserLogin: "alice", State: "APPROVED", CanPush: true, CommitSHA: "test-sha"},
+					{UserLogin: "bob", State: "COMMENTED", CanPush: true, CommitSHA: "test-sha"},
+					{UserLogin: "bob", State: "APPROVED", CanPush: true, CommitSHA: "test-sha"},
 				},
 			},
 			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {

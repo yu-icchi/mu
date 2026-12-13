@@ -28,7 +28,7 @@ mu plans your Terraform changes when a pull request is opened, posts the plan as
 - **Project locks**: while a pull request holds a project, other pull requests cannot plan or apply it.
 - **Readable results**: plan and apply results are posted as comments with a colored diff. Outdated result comments are minimized, and long output is split across several comments.
 - **Commit statuses** per project and command, and the full Terraform log in the job summary.
-- **Required approvals** before `mu apply`, per project.
+- **Required approvals** before `mu apply`, per project, counted from people with write access on the latest commit.
 - **Encrypted plan files** (optional): with a shared key in an environment variable, plan files are encrypted before they are uploaded as artifacts.
 - **Masks** (optional): known secrets and patterns are replaced with `***` in comments, the job summary and the log.
 - **Terraform version per project**, installed automatically.
@@ -186,7 +186,7 @@ projects:
 | `projects[].terraform.backend_config` | | | Map passed to `init` as `-backend-config=key=value`. |
 | `projects[].plan.paths` | yes | | Patterns of files that belong to the project, relative to `dir`. See [Path patterns](#path-patterns). At least one is required. |
 | `projects[].plan.auto` | | `false` | Plan automatically when matching files change in a pull request. |
-| `projects[].apply.require_approvals` | | `0` | Number of approving reviews required before `mu apply` runs for this project. |
+| `projects[].apply.require_approvals` | | `0` | Number of approving reviews required before `mu apply` runs for this project. Only the latest review of each reviewer with write access to the repository counts, and only if it approves the latest commit of the pull request. |
 | `projects[].lock_label_color` | | random | Color of the project's lock label, as a hex code without `#`, e.g. `d93f0b`. |
 
 When `backend_config` or `backend_config_path` is set, `terraform init` also runs with `-reconfigure`.
@@ -381,6 +381,7 @@ The full Terraform output of each command is written to the job summary of the w
 | `disable_summary_log` | `false` | Do not write Terraform output to the job summary. |
 | `emoji_reaction` | `+1` | Reaction added to comments that mu picks up: `+1`, `-1`, `laugh`, `confused`, `heart`, `hooray`, `rocket` or `eyes`. |
 | `provider_plugin_cache` | `false` | Cache Terraform provider plugins between runs with `actions/cache`. |
+| `plan_retention_days` | `7` | Days to keep plan files in the Actions artifacts. A plan that expires before `mu apply` has to be planned again. Empty or `0` keeps them for the repository's artifact retention period. |
 
 mu only minimizes its own earlier comments when it posts as `github-actions`, that is, with the default `github_token`.
 
@@ -478,8 +479,11 @@ Limits:
 
 - **Who can run commands.** `issue_comment` workflows run with your repository's secrets and a write token, and mu runs Terraform on the pull request's code. Terraform can run arbitrary code during `plan` (providers, external data sources), so anyone who can trigger mu can use your credentials. In public repositories, limit comment commands to trusted users as the [workflow](#workflow) above does with `author_association`, and read pull requests from forks before commenting `mu plan` on them.
 - **Terraform output can contain secrets.** Plan and apply output goes to pull request comments, the job summary and the job log, which everyone with read access to the repository can see. Mark secrets as sensitive in Terraform, and [mask](#masking-sensitive-values) known values as a safety net.
-- **Plan files contain sensitive values.** Plan files can include secrets in plain text, and Actions artifacts can be downloaded by anyone with read access to the repository. Set `MU_PLAN_ENCRYPTION_KEY` to [encrypt them](#encrypting-plan-files). mu deletes a plan file when it is applied, when `mu unlock` runs and when the pull request is closed. Other plan files expire with the repository's artifact retention period.
+- **Plan files contain sensitive values.** Plan files can include secrets in plain text, and Actions artifacts can be downloaded by anyone with read access to the repository. Set `MU_PLAN_ENCRYPTION_KEY` to [encrypt them](#encrypting-plan-files). mu deletes a plan file when it is applied, when `mu unlock` runs and when the pull request is closed. Other plan files expire after `plan_retention_days` (7 by default).
 - **Only plan files from your own repository are applied.** Workflow runs for pull requests from forks run the fork's workflow files and can upload artifacts into your repository under any name, including the name of another pull request's plan file. `mu apply` ignores artifacts uploaded by runs whose head repository is not your repository. If a private repository sends write tokens to workflows from forks, plan pull requests from forks with the `mu plan` comment before `mu apply`. People with write access can still upload artifacts from their branches; [encrypting plan files](#encrypting-plan-files) also rejects plan files that were not made with your key.
+- **Approvals.** Anyone can approve a pull request in a public repository, so `apply.require_approvals` counts only reviewers with write access. An approval also stops counting when new commits are pushed, so that every applied change has been seen.
+- **The GitHub token stays with mu.** mu removes `github_token` and `MU_PLAN_ENCRYPTION_KEY` from its environment when it starts, so Terraform and the pull request's code do not inherit them. Other secrets you pass to the step, such as cloud credentials, are still visible to them.
+- **The mu binary is pinned by checksum.** The action downloads mu from this repository's releases and checks its SHA-256 against the value in `action.yaml`, so a release asset replaced after the release is not run.
 - **Pin the action.** Use a tag such as `v0.0.12` or a commit SHA when you need to control upgrades.
 
 ## Limitations
@@ -501,7 +505,7 @@ Limits:
 | `Could not decrypt the plan file for the ... project` | The plan was encrypted with another key, for example before the key was changed, or the artifact was changed after `mu plan`. Run `mu plan` again. |
 | `There is no project to run mu plan on.`, `There is no project to plan.` or `The specified project could not be found.` | No project matches the changed files, no target is in the workspace given with `-w`, or the pull request does not change the project named with `-p` (no changed file matches its `plan.paths` or is under its `dir`). |
 | `Please limit to one target project.` | `mu import` and `mu state rm` work on one project at a time. Add `-p PROJECT`. |
-| `At least N approvals are required before running mu apply.` | The project has `apply.require_approvals`. Get the approving reviews and comment `mu apply` again. |
+| `At least N approvals are required before running mu apply.` | The project has `apply.require_approvals`. Only approvals of the latest commit by people with write access count, so approvals from before the last push need to be given again. Get the approving reviews and comment `mu apply` again. |
 | `terraform version mismatch` | The binary at `terraform.exec_path` is not the version in `terraform.version`. |
 | `Error acquiring the state lock` in the plan or apply output | A Terraform state lock is left from an interrupted run. Release it with `mu unlock -p PROJECT --force-unlock LOCK_ID`. |
 
@@ -518,7 +522,7 @@ make build-linux-x86_64 VERSION=v0.0.0-dev # ./bin/mu_Linux_x86_64.tar.gz
 ### Releasing
 
 1. **Actions → release mu application → Run workflow** on `main` with the new version, e.g. `v0.0.12`. This creates the `mu/v0.0.12` tag and a release with the Linux binaries. Turn on `dry_run` to only build.
-2. The workflow opens the pull request `chore: Update mu version to v0.0.12`, which points `action.yaml` at the new release. Merge it.
+2. The workflow opens the pull request `chore: Update mu version to v0.0.12`, which points `action.yaml` at the new release and its SHA-256 checksum. The workflow checks that the published asset matches the build before it opens the pull request. Merge it.
 3. Tag the merge commit with the action version and push the tag:
 
    ```sh
