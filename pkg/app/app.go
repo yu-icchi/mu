@@ -11,6 +11,7 @@ import (
 	"github.com/yu-icchi/mu/pkg/command"
 	"github.com/yu-icchi/mu/pkg/config"
 	"github.com/yu-icchi/mu/pkg/encryption"
+	"github.com/yu-icchi/mu/pkg/git"
 	"github.com/yu-icchi/mu/pkg/github"
 	"github.com/yu-icchi/mu/pkg/log"
 	"github.com/yu-icchi/mu/pkg/mask"
@@ -48,6 +49,8 @@ type App struct {
 	// planRetentionDays is the number of days to keep plan files in the artifacts. 0 keeps them
 	// for the repository's artifact retention period.
 	planRetentionDays int
+	// repoDir is the root of the checked out repository.
+	repoDir string
 }
 
 type Params struct {
@@ -87,6 +90,9 @@ func New(params *Params) *App {
 		planEncryptor:           params.PlanEncryptor,
 		masker:                  params.Masker,
 		planRetentionDays:       params.PlanRetentionDays,
+		// The directories of the projects are relative to both the root of the repository and
+		// the working directory, so these are the same.
+		repoDir: ".",
 	}
 }
 
@@ -178,6 +184,9 @@ func (a *App) executeIssueCommentEvent(ctx context.Context, event *github.IssueC
 
 	switch cmd := muCmd.(type) {
 	case *command.Plan:
+		if err := a.checkCheckedOutCommit(ctx, prNum, sha); err != nil {
+			return err
+		}
 		return a.executeTerraformPlan(ctx, prNum, sha, cfg, cmd)
 	case *command.Apply:
 		return a.executeTerraformApply(ctx, prNum, sha, cfg, cmd)
@@ -192,6 +201,30 @@ func (a *App) executeIssueCommentEvent(ctx context.Context, event *github.IssueC
 	default:
 		return nil
 	}
+}
+
+// checkCheckedOutCommit returns an error, and explains it in a comment, when the code that is
+// checked out is not that of sha, the latest commit of the pull request. The workflow checks out
+// the code before mu asks GitHub for the latest commit, so commits pushed in between are missing.
+// The plan of the older code would then be saved as the plan of sha, and mu apply would apply it.
+func (a *App) checkCheckedOutCommit(ctx context.Context, prNum int, sha string) error {
+	commit, err := git.CheckedOut(ctx, a.repoDir)
+	if err != nil {
+		// mu itself does not need git, so go on without the check, e.g. in a container without git.
+		a.logger.Warn("could not check that the latest commit is checked out", log.Error(err))
+		return nil
+	}
+	if commit.HasCodeOf(sha) {
+		return nil
+	}
+	// The next plan hides the comment.
+	msg := fmt.Sprintf("%s\n:x: Nothing was planned, because the code that is checked out (%s) "+
+		"is not that of the latest commit (%s). New commits may have been pushed after `mu plan`. "+
+		"Please run `mu plan` again.", muPlanMeta, commit.SHA, sha)
+	if err := a.github.CreateIssueComment(ctx, prNum, msg); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: checked out %s, latest %s", errOutdatedCheckout, commit.SHA, sha)
 }
 
 func (a *App) executeUnlock(ctx context.Context, prNum int, cfg *config.Config, cmd *command.Unlock) error {

@@ -126,7 +126,7 @@ jobs:
 Notes:
 
 - Both triggers are needed: `pull_request` for auto plans and for releasing locks on close, and `issue_comment` for comment commands. The `closed` type is what releases the locks.
-- For comments, check out `refs/pull/<number>/merge` as above. An `issue_comment` workflow otherwise checks out the default branch.
+- For comments, check out `refs/pull/<number>/merge` as above. An `issue_comment` workflow otherwise checks out the default branch. `mu plan` comments fail unless the checked-out commit is the latest commit of the pull request or a merge of it (see [`mu plan`](#mu-plan)).
 - The mu step does nothing for events it does not handle, for example comments that are not mu commands, so the job can run for every comment.
 - Terraform is downloaded from releases.hashicorp.com unless you set `terraform.exec_path`.
 - Use `yu-icchi/mu@v0` to follow the latest `v0.x.y` release, or pin an exact tag such as `yu-icchi/mu@v0.0.12` or a commit SHA.
@@ -278,6 +278,8 @@ Terraform flags after `--`:
 | `-destroy` | Create a destroy plan. |
 
 Projects with `plan.auto: true` are planned again on every push. For other projects, run `mu plan` again after pushing new commits, since `mu apply` does not apply plans of earlier commits.
+
+If new commits are pushed after the comment, the workflow may have checked out the code before them. mu then plans nothing and asks you to run `mu plan` again, so that a plan of older code is never saved as the plan of the latest commit. The check uses `git`. If `git` is not installed, for example in a container job, mu logs a warning and plans without the check.
 
 ### `mu apply`
 
@@ -503,6 +505,7 @@ Limits:
 | The job fails with `conflict: <state>` | Comment commands other than `mu unlock` run only when GitHub reports the pull request as mergeable (merge state `clean`, `unstable` or `has_hooks`). Resolve conflicts (`dirty`), update the branch (`behind`), mark a draft ready for review (`draft`), or satisfy required reviews and checks (`blocked`). `unknown` means GitHub is still computing the state, so retry a moment later. |
 | `This project is currently locked by PR: #N` | Another pull request holds the [project lock](#project-lock). Finish or close it, run `mu unlock` there, or delete the `mu_lock_<project>` label. |
 | `The operation was canceled because #N is currently in progress` | Another mu command is running on this pull request. If none is running, delete the `mu_in_progress_<number>` label or comment `mu unlock`. |
+| `Nothing was planned, because the code that is checked out (...) is not that of the latest commit` | New commits were pushed after the `mu plan` comment. Run `mu plan` again. If it happens every time, the workflow checks out something else than `refs/pull/<number>/merge` for comments, or commits on top of it (see [Workflow](#workflow)). |
 | `There is no saved plan of the latest commit` | New commits were pushed after the plan, the plan failed, or it was already applied, removed by `mu unlock` or `mu import`, or has expired. Plans saved by mu v0.0.12 or earlier are not found either. Run `mu plan`. |
 | `The plan file for the ... project is encrypted, but MU_PLAN_ENCRYPTION_KEY is not set` | The plan was made with [encryption](#encrypting-plan-files), but the run that applies it has no key, for example because the secret is not passed to this workflow or the key was removed. Pass the key, or run `mu plan` again. |
 | `The plan file for the ... project is not encrypted, but MU_PLAN_ENCRYPTION_KEY is set` | The plan was made before the key was set. Run `mu plan` again. |

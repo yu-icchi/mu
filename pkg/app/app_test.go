@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -247,4 +248,81 @@ projects:
 		PullRequest: &githubv3.PullRequest{Head: &githubv3.PullRequestBranch{SHA: new(testCommits[0])}},
 	}}
 	require.ErrorIs(t, app.executePullRequestEvent(ctx, event), assert.AnError)
+}
+
+// newTestRepo returns a repository that has a merge commit of head checked out, or no repository
+// when head is empty. The commit itself is enough for mu, so head does not have to exist.
+func newTestRepo(t *testing.T, head string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if head == "" {
+		return dir
+	}
+	run := func(stdin string, args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Stdin = strings.NewReader(stdin)
+		out, err := cmd.Output()
+		require.NoError(t, err, "git %v", args)
+		return strings.TrimSpace(string(out))
+	}
+	run("", "init", "-q")
+	const person = "test <test@example.com> 0 +0000"
+	sha := run("tree "+run("", "write-tree")+"\nparent "+strings.Repeat("c3", 20)+"\nparent "+head+
+		"\nauthor "+person+"\ncommitter "+person+"\n\nmerge\n", "hash-object", "-t", "commit", "-w", "--stdin")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte(sha+"\n"), 0o600))
+	return dir
+}
+
+func TestApp_executeIssueCommentEvent_checkedOutCommit(t *testing.T) {
+	t.Parallel()
+	configPath := filepath.Join(t.TempDir(), "mu.yaml")
+	require.NoError(t, os.WriteFile(configPath, []byte("version: 1\nprojects: []\n"), 0o600))
+	latest, previous := testCommits[1], testCommits[0]
+	tests := []struct {
+		name    string
+		command string
+		// checkedOut is the commit of the pull request that is checked out, or "" without a repository.
+		checkedOut string
+		outdated   bool
+	}{
+		{name: "mu plan with the latest commit", command: "mu plan", checkedOut: latest},
+		{name: "mu plan with an earlier commit", command: "mu plan", checkedOut: previous, outdated: true},
+		{name: "mu plan without a repository", command: "mu plan"},
+		// It applies the saved plan of the latest commit, not the code that is checked out.
+		{name: "mu apply with an earlier commit", command: "mu apply", checkedOut: previous},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			app, m := newTestAppAndMock(gomock.NewController(t))
+			app.configPath = configPath
+			app.allowCommands = []string{"plan", "apply"}
+			app.repoDir = newTestRepo(t, tt.checkedOut)
+			ctx := context.Background()
+			pr := newTestPullRequest("clean")
+			pr.HeadSHA = latest
+			m.github.EXPECT().GetPullRequest(ctx, 1).Return(pr, nil)
+			if tt.outdated {
+				m.github.EXPECT().CreateIssueComment(ctx, 1, gomock.Cond(func(body string) bool {
+					return strings.HasPrefix(body, muPlanMeta) && strings.Contains(body, "latest commit ("+latest+")") &&
+						strings.Contains(body, "run `mu plan` again")
+				})).Return(nil)
+			} else {
+				// The command goes on. The error ends it here.
+				m.github.EXPECT().CreateLabel(ctx, "mu_in_progress_1", "commit: "+latest, "").Return(assert.AnError)
+			}
+
+			err := app.executeIssueCommentEvent(ctx, &github.IssueCommentEvent{IssueCommentEvent: githubv3.IssueCommentEvent{
+				Action:  new(github.Created),
+				Issue:   &githubv3.Issue{Number: new(1)},
+				Comment: &githubv3.IssueComment{ID: new(int64(10)), Body: new(tt.command)},
+			}})
+			if tt.outdated {
+				require.ErrorIs(t, err, errOutdatedCheckout)
+				return
+			}
+			require.ErrorIs(t, err, assert.AnError)
+		})
+	}
 }
