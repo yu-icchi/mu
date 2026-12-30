@@ -66,8 +66,8 @@ runs:
         mv /tmp/mu/mu_Linux_x86_64/mu /usr/local/bin/mu
         chmod +x /usr/local/bin/mu
       env:
-        VERSION: "v0.0.12"
-        SHA256: "18159d7cf3f39d153a90102b90699a97710f3c96d28e758db5ae7d827cb11306"
+        VERSION: "v0.0.13"
+        SHA256: "3602beea8a2a2e554e6ab38fc5f032e78d68f818610d3c537fac4a1b93203590"
       shell: bash
     - if: ( steps.pull_request.outputs.enable == 'true' || steps.issue_comment.outputs.enable == 'true' ) && inputs.provider_plugin_cache == 'true'
       run: |
