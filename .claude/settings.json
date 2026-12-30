@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(go build *)",
+      "Bash(go list *)",
+      "Bash(go test *)",
+      "Bash(go vet *)",
+      "Bash(golangci-lint run *)",
+      "Bash(make lint)",
+      "Bash(make test)",
+      "Bash(gh pr checks *)",
+      "Bash(gh pr diff *)",
+      "Bash(gh pr view *)",
+      "Bash(gh run view *)",
+      "Bash(gh run watch *)"
+    ],
+    "ask": [
+      "Bash(gh pr merge *)",
+      "Bash(gh release create *)",
+      "Bash(gh release delete *)",
+      "Bash(gh release edit *)",
+      "Bash(gh release upload *)",
+      "Bash(gh workflow run *)",
+      "Bash(git push * main)",
+      "Bash(git push *:main)",
+      "Bash(git push * v*)",
+      "Bash(git push * mu/v*)",
+      "Bash(git push *--tags*)"
+    ],
+    "deny": [
+      "Edit(/pkg/**/mock/**)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -r '.tool_input.file_path // empty' | { read -r f; case \"$f\" in *.go) \"$(go env GOROOT)/bin/gofmt\" -w \"$f\";; esac; }",
+            "timeout": 30,
+            "statusMessage": "gofmt"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -31,3 +31,6 @@ bin
 plan.tfstate
 test.tfplan
 pkg/app/testdata/*.tfplan.zip
+
+# Personal settings of Claude Code
+.claude/settings.local.json
