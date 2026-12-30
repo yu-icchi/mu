@@ -240,6 +240,9 @@ func (t *terraform) SwitchWorkspace(ctx context.Context, workspace string) error
 	if workspace == "" || workspace == "default" {
 		return nil
 	}
+	// Do not write into the buffers and the stream of the command that ran before, such as Init.
+	t.tf.SetStdout(io.Discard)
+	t.tf.SetStderr(io.Discard)
 	err := t.tf.WorkspaceSelect(ctx, workspace)
 	if err != nil {
 		return t.tf.WorkspaceNew(ctx, workspace)

@@ -177,7 +177,7 @@ projects:
 | `projects` | yes | | List of projects. |
 | `projects[].name` | yes | | Unique project name, used with `-p` and in label and artifact names. |
 | `projects[].dir` | yes | | Directory of the Terraform root module, relative to the repository root. All Terraform commands run here. |
-| `projects[].workspace` | | `default` | Terraform workspace. Selected before running Terraform, and created if it does not exist. |
+| `projects[].workspace` | | `default` | Terraform workspace. Selected after `terraform init`, and created if it does not exist. |
 | `projects[].terraform.version` | | `default_terraform_version` input (`latest`) | Terraform version to install, e.g. `1.9.8`, or `latest`. |
 | `projects[].terraform.exec_path` | | | Path to a Terraform binary to use instead of installing one. If `terraform.version` is also set, mu fails when the binary reports a different version. |
 | `projects[].terraform.vars` | | | Variables passed as `-var` to `plan` and `import`, as `key=value`. |
@@ -190,6 +190,8 @@ projects:
 | `projects[].lock_label_color` | | random | Color of the project's lock label, as a hex code without `#`, e.g. `d93f0b`. |
 
 When `backend_config` or `backend_config_path` is set, `terraform init` also runs with `-reconfigure`.
+
+mu checks the file before it runs Terraform, and fails with `invalid config` when a required key is missing, a key is not in this table (for example a typo such as `require_approval`), two projects have the same name, or a pattern in `plan.paths` is not valid.
 
 ### Path patterns
 
@@ -327,7 +329,7 @@ mu state -p production rm aws_s3_bucket.logs
 mu state -p production rm aws_s3_bucket.logs aws_s3_bucket.assets -- -dry-run
 ```
 
-Runs `terraform state rm` for each address in one project. `state` must be listed in `allow_commands`, and exactly one project must be targeted. Pass `-- -dry-run` to only show what would be removed.
+Runs `terraform state rm` for each address in one project. `state` must be listed in `allow_commands`, and exactly one project must be targeted. Pass `-- -dry-run` to only show what would be removed. If an address fails, mu still tries the others, comments the result of each, and then fails the job.
 
 ## Locks
 
@@ -506,6 +508,7 @@ Limits:
 | `There is no project to run mu plan on.`, `There is no project to plan.` or `The specified project could not be found.` | No project matches the changed files, no target is in the workspace given with `-w`, or the pull request does not change the project named with `-p` (no changed file matches its `plan.paths` or is under its `dir`). |
 | `Please limit to one target project.` | `mu import` and `mu state rm` work on one project at a time. Add `-p PROJECT`. |
 | `At least N approvals are required before running mu apply.` | The project has `apply.require_approvals`. Only approvals of the latest commit by people with write access count, so approvals from before the last push need to be given again. Get the approving reviews and comment `mu apply` again. |
+| `invalid config` | The [configuration file](#reference) has a mistake, which the message names: a missing or unknown key, a project name used twice, or an invalid pattern in `plan.paths`. |
 | `terraform version mismatch` | The binary at `terraform.exec_path` is not the version in `terraform.version`. |
 | `Error acquiring the state lock` in the plan or apply output | A Terraform state lock is left from an interrupted run. Release it with `mu unlock -p PROJECT --force-unlock LOCK_ID`. |
 

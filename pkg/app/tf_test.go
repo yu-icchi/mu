@@ -1,12 +1,18 @@
 package app
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
+	"github.com/yu-icchi/mu/pkg/command"
 	"github.com/yu-icchi/mu/pkg/config"
+	"github.com/yu-icchi/mu/pkg/github"
+	"github.com/yu-icchi/mu/pkg/terraform"
 )
 
 // invalidArtifactNameChars are the characters actions/upload-artifact rejects in artifact names.
@@ -162,6 +168,70 @@ func TestApp_findProjectConfigs(t *testing.T) {
 				names = append(names, p.Name)
 			}
 			assert.Equal(t, tt.expect, names)
+		})
+	}
+}
+
+// Terraform cannot select a workspace in a configured backend before init.
+func TestApp_selectsWorkspaceAfterInit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	project := &config.Project{Name: "test", Workspace: "staging", Plan: &config.Plan{Paths: []string{"**"}}}
+	tests := []struct {
+		name string
+		run  func(app *App) error
+	}{
+		{
+			name: "plan",
+			run: func(app *App) error {
+				_, err := app.tfPlan(ctx, 1, "test-sha", project, &command.Plan{})
+				return err
+			},
+		},
+		{
+			name: "apply",
+			run: func(app *App) error {
+				applied := *project
+				applied.Dir = t.TempDir()
+				_, err := app.tfApply(ctx, 1, "test-sha", &applied, &github.Artifact{ID: 1}, nil)
+				return err
+			},
+		},
+		{
+			name: "import",
+			run: func(app *App) error {
+				return app.tfImport(ctx, 1, project, &command.Import{})
+			},
+		},
+		{
+			name: "state rm",
+			run: func(app *App) error {
+				return app.tfStateRm(ctx, 1, project, &command.StateRm{})
+			},
+		},
+		{
+			name: "force unlock",
+			run: func(app *App) error {
+				return app.tfForceUnlock(ctx, 1, project, &command.Unlock{})
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			app, m := newTestAppAndMock(gomock.NewController(t))
+			m.github.EXPECT().CreateCommitStatus(ctx, gomock.Any()).Return(nil).AnyTimes()
+			m.github.EXPECT().FindPullRequestByLabel(ctx, gomock.Any()).Return(&github.PullRequest{Number: 1}, nil).AnyTimes()
+			m.github.EXPECT().DownloadArtifact(ctx, gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			m.archive.EXPECT().Decompress(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			m.terraform.EXPECT().Setup(ctx).Return(nil)
+			m.terraform.EXPECT().CompareVersion(ctx, "").Return(nil)
+			gomock.InOrder(
+				m.terraform.EXPECT().Init(ctx, gomock.Any(), gomock.Any()).Return(&terraform.Output{}, nil),
+				// The error ends the command here.
+				m.terraform.EXPECT().SwitchWorkspace(ctx, "staging").Return(assert.AnError),
+			)
+			require.ErrorIs(t, tt.run(app), assert.AnError)
 		})
 	}
 }

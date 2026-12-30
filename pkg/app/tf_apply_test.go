@@ -200,7 +200,6 @@ func TestApp_tfApply(t *testing.T) {
 				m.archive.EXPECT().Decompress(dir, filepath.Join(dir, testPlanFilename+".zip")).DoAndReturn(fakeDecompress(t, nil))
 				m.terraform.EXPECT().Setup(ctx).Return(nil)
 				m.terraform.EXPECT().CompareVersion(ctx, "1.9.1").Return(nil)
-				m.terraform.EXPECT().SwitchWorkspace(ctx, "default").Return(nil)
 				m.terraform.EXPECT().Init(ctx, gomock.Any(), gomock.Any()).
 					DoAndReturn(func(_ context.Context, params *terraform.InitParams, opts ...terraform.Option) (*terraform.Output, error) {
 						expectParams := &terraform.InitParams{
@@ -615,6 +614,7 @@ func TestApp_tfApply(t *testing.T) {
 				m.archive.EXPECT().Decompress(dir, filepath.Join(dir, testPlanFilename+".zip")).DoAndReturn(fakeDecompress(t, nil))
 				m.terraform.EXPECT().Setup(ctx).Return(nil)
 				m.terraform.EXPECT().CompareVersion(ctx, "1.9.1").Return(nil)
+				m.terraform.EXPECT().Init(ctx, gomock.Any(), gomock.Any()).Return(&terraform.Output{RawLog: "init log"}, nil)
 				m.terraform.EXPECT().SwitchWorkspace(ctx, "default").Return(assert.AnError)
 				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
 					Sha:       "test-sha",
@@ -666,7 +666,6 @@ func TestApp_tfApply(t *testing.T) {
 				m.archive.EXPECT().Decompress(dir, filepath.Join(dir, testPlanFilename+".zip")).DoAndReturn(fakeDecompress(t, nil))
 				m.terraform.EXPECT().Setup(ctx).Return(nil)
 				m.terraform.EXPECT().CompareVersion(ctx, "1.9.1").Return(nil)
-				m.terraform.EXPECT().SwitchWorkspace(ctx, "default").Return(nil)
 				m.terraform.EXPECT().Init(ctx, gomock.Any(), gomock.Any()).
 					DoAndReturn(func(_ context.Context, params *terraform.InitParams, opts ...terraform.Option) (*terraform.Output, error) {
 						expectParams := &terraform.InitParams{

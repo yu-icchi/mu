@@ -92,9 +92,6 @@ func (a *App) tfApply(
 	if err := tf.CompareVersion(ctx, projectCfg.Terraform.GetVersion()); err != nil {
 		return nil, err
 	}
-	if err := tf.SwitchWorkspace(ctx, projectCfg.Workspace); err != nil {
-		return nil, err
-	}
 
 	a.action.StartGroup(fmt.Sprintf("mu init --project %s --workspace %s", projectCfg.Name, projectCfg.Workspace))
 	initRet, err := tf.Init(ctx, &terraform.InitParams{
@@ -117,6 +114,10 @@ func (a *App) tfApply(
 			return nil, err
 		}
 		return nil, errInitFailed
+	}
+	// Selecting a workspace needs an initialized backend, so it comes after init.
+	if err := tf.SwitchWorkspace(ctx, projectCfg.Workspace); err != nil {
+		return nil, err
 	}
 
 	a.action.StartGroup(fmt.Sprintf("mu apply --project %s --workspace %s", projectCfg.Name, projectCfg.Workspace))
@@ -262,7 +263,7 @@ func (a *App) outputApplySucceededResult(
 	ctx context.Context, prNum int, cfg *config.Project, out *terraform.Output,
 ) error {
 	comment := a.applySucceededMessage(cfg, out)
-	messages := a.splitMessages(strings.NewReader(comment))
+	messages := a.splitMessages(comment)
 	for _, msg := range messages {
 		if err := a.github.CreateIssueComment(ctx, prNum, msg); err != nil {
 			return err
@@ -275,7 +276,7 @@ func (a *App) outputApplyFailedResult(
 	ctx context.Context, prNum int, cfg *config.Project, out *terraform.Output,
 ) error {
 	comment := a.applyFailedMessage(cfg, out)
-	messages := a.splitMessages(strings.NewReader(comment))
+	messages := a.splitMessages(comment)
 	for _, msg := range messages {
 		if err := a.github.CreateIssueComment(ctx, prNum, msg); err != nil {
 			return err

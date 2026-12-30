@@ -10,6 +10,7 @@ var (
 	errApprovalsRequired  = errors.New("approvals are required")
 	errForceUnlockFailed  = errors.New("force unlock failed")
 	errImportFailed       = errors.New("import failed")
+	errStateRmFailed      = errors.New("state rm failed")
 	errAlreadyLocked      = errors.New("already locked")
 	errPanicOccurred      = errors.New("panic occurred")
 	errMultipleLockLabels = errors.New("multiple lock labels")

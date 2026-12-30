@@ -1,12 +1,12 @@
 package app
 
 import (
-	"bufio"
 	"bytes"
 	"fmt"
-	"io"
+	"iter"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/yu-icchi/mu/pkg/config"
 	"github.com/yu-icchi/mu/pkg/github"
@@ -77,16 +77,59 @@ func (a *App) formatMarkdownAlert(alert, text string) string {
 	}
 	ret := new(strings.Builder)
 	ret.WriteString(fmt.Sprintf("> [!%s]\n", strings.ToUpper(alert)))
-	scanner := bufio.NewScanner(strings.NewReader(text))
-	for scanner.Scan() {
+	for line := range textLines(text) {
 		ret.WriteString("> ")
-		ret.WriteString(scanner.Text())
+		ret.WriteString(line)
 		ret.WriteString("\n")
 	}
 	return ret.String()
 }
 
-func (a *App) splitMessages(reader io.Reader) []string {
+// textLines returns the lines of text without their line endings. Unlike bufio.Scanner, which
+// stops at a line longer than 64 KiB, it returns every line whatever its length, so that no
+// part of a plan is missing from the comment that people review.
+func textLines(text string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for line := range strings.Lines(text) {
+			line = strings.TrimSuffix(line, "\n")
+			line = strings.TrimSuffix(line, "\r")
+			if !yield(line) {
+				return
+			}
+		}
+	}
+}
+
+// splitLine splits line into pieces of at most size bytes, without cutting a character in two.
+// An empty line is one empty piece.
+func splitLine(line string, size int) []string {
+	pieces := make([]string, 0, len(line)/size+1)
+	for len(line) > size {
+		end := size
+		for end > 0 && !utf8.RuneStart(line[end]) {
+			end--
+		}
+		if end == 0 {
+			// Not UTF-8, so there is no character to keep whole.
+			end = size
+		}
+		pieces = append(pieces, line[:end])
+		line = line[end:]
+	}
+	return append(pieces, line)
+}
+
+// isFence reports whether line opens or closes a code block, that is, starts with ``` after at
+// most 3 spaces. Other lines can contain ``` too, for example in the value of an attribute.
+func isFence(line string) bool {
+	const maxIndent = 3
+	trimmed := strings.TrimLeft(line, " ")
+	return len(line)-len(trimmed) <= maxIndent && strings.HasPrefix(trimmed, "```")
+}
+
+// splitMessages splits comment into comments that GitHub accepts. A line that does not fit in
+// one comment continues in the next one.
+func (a *App) splitMessages(comment string) []string {
 	const (
 		startDetails = "<details>"
 		endDetails   = "</details>"
@@ -105,9 +148,7 @@ func (a *App) splitMessages(reader io.Reader) []string {
 		summaryTitle, codeBlockSpace              string
 		count                                     int
 	)
-	scanner := bufio.NewScanner(reader)
-	for scanner.Scan() {
-		text := scanner.Text()
+	for text := range textLines(comment) {
 		switch {
 		case strings.HasPrefix(text, startDetails+startSummary):
 			isDetails = true
@@ -115,14 +156,14 @@ func (a *App) splitMessages(reader io.Reader) []string {
 			summaryTitle = text[len(startDetails+startSummary):idx]
 		case strings.HasPrefix(text, endDetails):
 			isDetails = false
-		case strings.Contains(text, codeBlock) && !isCodeBlock:
+		case isFence(text) && !isCodeBlock:
 			isCodeBlock = true
 			idx := strings.Index(text, codeBlock)
 			codeBlockSpace = text[0:idx]
 			if strings.Contains(text, codeBlock+diff) {
 				isDiff = true
 			}
-		case strings.Contains(text, codeBlock) && isCodeBlock:
+		case isFence(text) && isCodeBlock:
 			isCodeBlock = false
 			if isDiff {
 				isDiff = false
@@ -130,41 +171,44 @@ func (a *App) splitMessages(reader io.Reader) []string {
 		case !isWarning && strings.HasPrefix(text, warning):
 			isWarning = true
 		}
-		if count+len(text)+1 > size {
-			if isCodeBlock {
-				// end code block
-				msg.WriteString(codeBlockSpace)
-				msg.WriteString("```\n\n")
-			}
-			if isDetails {
-				msg.WriteString("</details>\n")
-			}
-			msg.WriteString("\n**Warning** Continued in next comment.\n")
-			msgs = append(msgs, msg.String())
-			msg.Reset()
-			count = 0
-			msg.WriteString("Continued from previous comment.\n\n")
-			if isDetails {
-				msg.WriteString(fmt.Sprintf("<details><summary>%s</summary>\n\n", summaryTitle))
-			}
-			if isCodeBlock {
-				// start code block
-				msg.WriteString(codeBlockSpace)
-				msg.WriteString("```")
-				if isDiff {
-					msg.WriteString("diff")
+		// Leave room for the newline.
+		for _, piece := range splitLine(text, size-1) {
+			if count+len(piece)+1 > size {
+				if isCodeBlock {
+					// end code block
+					msg.WriteString(codeBlockSpace)
+					msg.WriteString("```\n\n")
 				}
-				msg.WriteString("\n")
-			}
+				if isDetails {
+					msg.WriteString("</details>\n")
+				}
+				msg.WriteString("\n**Warning** Continued in next comment.\n")
+				msgs = append(msgs, msg.String())
+				msg.Reset()
+				count = 0
+				msg.WriteString("Continued from previous comment.\n\n")
+				if isDetails {
+					msg.WriteString(fmt.Sprintf("<details><summary>%s</summary>\n\n", summaryTitle))
+				}
+				if isCodeBlock {
+					// start code block
+					msg.WriteString(codeBlockSpace)
+					msg.WriteString("```")
+					if isDiff {
+						msg.WriteString("diff")
+					}
+					msg.WriteString("\n")
+				}
 
-			if isWarning {
-				msg.WriteString(warning)
-				msg.WriteString("\n")
+				if isWarning {
+					msg.WriteString(warning)
+					msg.WriteString("\n")
+				}
 			}
+			msg.WriteString(piece)
+			msg.WriteString("\n")
+			count += len(piece) + 1
 		}
-		msg.WriteString(text)
-		msg.WriteString("\n")
-		count += len(text) + 1
 	}
 	if msg.Len() > 0 {
 		msgs = append(msgs, msg.String())
@@ -177,10 +221,8 @@ func (a *App) formatDiffMarkdownChangeResult(result string) *bytes.Buffer {
 		return nil
 	}
 	ret := new(bytes.Buffer)
-	scanner := bufio.NewScanner(strings.NewReader(result))
-	for scanner.Scan() {
-		text := a.diffMarkdown(scanner.Text())
-		ret.WriteString(text)
+	for line := range textLines(result) {
+		ret.WriteString(a.diffMarkdown(line))
 		ret.WriteString("\n")
 	}
 	return ret

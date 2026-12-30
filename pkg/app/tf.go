@@ -501,7 +501,7 @@ func (a *App) outputInitFailedResult(
 	ctx context.Context, prNum int, cfg *config.Project, out *terraform.Output,
 ) error {
 	comment := a.initFailedMessage(cfg, out)
-	messages := a.splitMessages(strings.NewReader(comment))
+	messages := a.splitMessages(comment)
 	for _, msg := range messages {
 		if err := a.github.CreateIssueComment(ctx, prNum, msg); err != nil {
 			return err

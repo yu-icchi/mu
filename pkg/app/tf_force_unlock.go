@@ -19,9 +19,6 @@ func (a *App) tfForceUnlock(ctx context.Context, prNum int, cfg *config.Project,
 	if err := tf.CompareVersion(ctx, cfg.Terraform.GetVersion()); err != nil {
 		return err
 	}
-	if err := tf.SwitchWorkspace(ctx, cfg.Workspace); err != nil {
-		return err
-	}
 
 	a.action.StartGroup(fmt.Sprintf("mu init --project=%s --workspace=%s", cfg.Name, cfg.Workspace))
 	initRet, err := tf.Init(ctx, &terraform.InitParams{
@@ -41,6 +38,10 @@ func (a *App) tfForceUnlock(ctx context.Context, prNum int, cfg *config.Project,
 			return err
 		}
 		return errInitFailed
+	}
+	// Selecting a workspace needs an initialized backend, so it comes after init.
+	if err := tf.SwitchWorkspace(ctx, cfg.Workspace); err != nil {
+		return err
 	}
 
 	a.action.StartGroup(fmt.Sprintf("mu unlock --force-unlock %s", cmd.ForceUnlockID))

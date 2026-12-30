@@ -23,9 +23,6 @@ func (a *App) tfStateRm(ctx context.Context, prNum int, cfg *config.Project, cmd
 	if err := tf.CompareVersion(ctx, cfg.Terraform.GetVersion()); err != nil {
 		return err
 	}
-	if err := tf.SwitchWorkspace(ctx, cfg.Workspace); err != nil {
-		return err
-	}
 
 	a.action.StartGroup(fmt.Sprintf("mu init --project %s --workspace %s", cfg.Name, cfg.Workspace))
 	initRet, err := tf.Init(ctx, &terraform.InitParams{
@@ -46,8 +43,13 @@ func (a *App) tfStateRm(ctx context.Context, prNum int, cfg *config.Project, cmd
 		}
 		return errInitFailed
 	}
+	// Selecting a workspace needs an initialized backend, so it comes after init.
+	if err := tf.SwitchWorkspace(ctx, cfg.Workspace); err != nil {
+		return err
+	}
 
 	msg := new(strings.Builder)
+	var failed []string
 	for i, address := range cmd.Addresses {
 		a.action.StartGroup(fmt.Sprintf("mu state --project %s --workspace %s rm %s", cfg.Name, cfg.Workspace, address))
 		stateRmRet, err := tf.StateRm(ctx, &terraform.StateRmParams{
@@ -58,6 +60,9 @@ func (a *App) tfStateRm(ctx context.Context, prNum int, cfg *config.Project, cmd
 		a.action.EndGroup()
 		if err != nil {
 			return err
+		}
+		if stateRmRet.HasError {
+			failed = append(failed, address)
 		}
 		if !a.disableSummaryLog {
 			a.outputStateRmRawLog(cfg, stateRmRet.Result, address)
@@ -70,6 +75,9 @@ func (a *App) tfStateRm(ctx context.Context, prNum int, cfg *config.Project, cmd
 
 	if err := a.github.CreateIssueComment(ctx, prNum, msg.String()); err != nil {
 		return err
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("%w: %s", errStateRmFailed, strings.Join(failed, ", "))
 	}
 	return nil
 }

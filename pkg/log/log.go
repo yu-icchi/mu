@@ -162,7 +162,7 @@ func (l *logger) Debug(msg string, opts ...Option) {
 		builder.WriteString("error=")
 		builder.WriteString(strings.ReplaceAll(err.Error(), "\n", newline))
 	}
-	_, _ = fmt.Fprint(l.stdout, builder.String())
+	_, _ = fmt.Fprintln(l.stdout, builder.String())
 }
 
 func (l *logger) Info(msg string, opts ...Option) {
@@ -191,7 +191,7 @@ func (l *logger) Info(msg string, opts ...Option) {
 		builder.WriteString("error=")
 		builder.WriteString(strings.ReplaceAll(err.Error(), "\n", newline))
 	}
-	_, _ = fmt.Fprint(l.stdout, builder.String())
+	_, _ = fmt.Fprintln(l.stdout, builder.String())
 }
 
 func (l *logger) Warn(msg string, opts ...Option) {
@@ -220,7 +220,7 @@ func (l *logger) Warn(msg string, opts ...Option) {
 		builder.WriteString("error=")
 		builder.WriteString(strings.ReplaceAll(err.Error(), "\n", newline))
 	}
-	_, _ = fmt.Fprint(l.stdout, builder.String())
+	_, _ = fmt.Fprintln(l.stdout, builder.String())
 }
 
 func (l *logger) Error(msg string, opts ...Option) {
@@ -249,5 +249,5 @@ func (l *logger) Error(msg string, opts ...Option) {
 		builder.WriteString("error=")
 		builder.WriteString(strings.ReplaceAll(err.Error(), "\n", newline))
 	}
-	_, _ = fmt.Fprint(l.stdout, builder.String())
+	_, _ = fmt.Fprintln(l.stdout, builder.String())
 }

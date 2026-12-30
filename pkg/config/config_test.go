@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -443,4 +445,103 @@ func TestLoad(t *testing.T) {
 		},
 	}
 	assert.Equal(t, expect, cfg)
+}
+
+func TestLoad_Validate_mistakes(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		config string
+		// expect is a part of the error message, or "" when the config is valid.
+		expect string
+	}{
+		{
+			name: "valid",
+			config: `version: 1
+projects:
+  - &base
+    name: a
+    dir: a
+    plan: {auto: true, paths: ["**", "!**/*.md", "../modules/[a-z]*/**"]}
+  - <<: *base
+    name: b
+`,
+		},
+		{
+			name: "mistyped key",
+			config: `version: 1
+projects:
+  - name: a
+    dir: a
+    plan: {paths: ["**"]}
+    apply:
+      require_approval: 2
+`,
+			expect: "line 7: field require_approval not found",
+		},
+		{
+			name: "dir is missing",
+			config: `version: 1
+projects:
+  - name: a
+    plan: {paths: ["**"]}
+`,
+			expect: "Projects[0].Dir",
+		},
+		{
+			name: "duplicate names",
+			config: `version: 1
+projects:
+  - {name: a, dir: a, plan: {paths: ["**"]}}
+  - {name: a, dir: b, workspace: dev, plan: {paths: ["**"]}}
+`,
+			expect: `duplicate project name "a"`,
+		},
+		{
+			name: "invalid pattern",
+			config: `version: 1
+projects:
+  - {name: a, dir: a, plan: {paths: ["**", "*.t[f"]}}
+`,
+			expect: `project "a": invalid plan.paths pattern "*.t[f"`,
+		},
+		{
+			name: "invalid pattern in an exclusion",
+			config: `version: 1
+projects:
+  - {name: a, dir: a, plan: {paths: ["**", "![z-a].md"]}}
+`,
+			expect: `project "a": invalid plan.paths pattern "![z-a].md"`,
+		},
+		{
+			name: "empty list item",
+			config: `version: 1
+projects:
+  -
+`,
+			expect: "Projects[0]",
+		},
+		{
+			name:   "empty file",
+			config: "",
+			expect: "Version",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "mu.yaml")
+			require.NoError(t, os.WriteFile(path, []byte(tt.config), 0o600))
+			cfg, err := Load(path)
+			if err == nil {
+				err = cfg.Validate()
+			}
+			if tt.expect == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, ErrInvalidConfig)
+			require.ErrorContains(t, err, tt.expect)
+		})
+	}
 }
