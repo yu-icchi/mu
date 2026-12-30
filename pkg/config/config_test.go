@@ -545,3 +545,48 @@ projects:
 		})
 	}
 }
+
+func TestConfig_UseApplyOf(t *testing.T) {
+	t.Parallel()
+	// approvals of 0 stand for a project without apply.
+	project := func(name, dir, workspace string, approvals int) *Project {
+		p := &Project{Name: name, Dir: dir, Workspace: workspace}
+		if approvals != 0 {
+			p.Apply = &Apply{RequireApprovals: approvals}
+		}
+		return p
+	}
+	trusted := []*Project{
+		project("prod", "infra/prod", "", 2),
+		project("staging", "infra/staging", "staging", 1),
+		project("dev", "infra/dev", "", 0),
+	}
+	tests := []struct {
+		name    string
+		trusted []*Project
+		// project is the one of the pull request.
+		project *Project
+		expect  int
+	}{
+		{name: "lowered", trusted: trusted, project: project("prod", "infra/prod", "", 1), expect: 2},
+		{name: "removed", trusted: trusted, project: project("prod", "infra/prod", "", 0), expect: 2},
+		{name: "raised", trusted: trusted, project: project("staging", "infra/staging", "staging", 5), expect: 1},
+		{name: "added to a project without conditions", trusted: trusted, project: project("dev", "infra/dev", "", 1), expect: 0},
+		{name: "default is the empty workspace", trusted: trusted, project: project("dev", "infra/dev", "default", 0), expect: 0},
+		{name: "renamed", trusted: trusted, project: project("production", "infra/prod", "", 0), expect: 2},
+		{name: "a project without conditions moves to another dir", trusted: trusted, project: project("dev", "infra/prod", "", 0), expect: 2},
+		{name: "another workspace", trusted: trusted, project: project("dev", "infra/dev", "prod", 0), expect: 2},
+		{name: "a new project", trusted: trusted, project: project("new", "infra/new", "", 0), expect: 2},
+		{name: "a new project with stricter conditions", trusted: trusted, project: project("new", "infra/new", "", 3), expect: 3},
+		{name: "a new project where nothing has conditions", trusted: trusted[2:], project: project("new", "infra/new", "", 0), expect: 0},
+		{name: "no projects on the default branch", project: project("new", "infra/new", "", 1), expect: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := &Config{Projects: []*Project{tt.project}}
+			cfg.UseApplyOf(&Config{Projects: tt.trusted})
+			assert.Equal(t, tt.expect, cfg.Projects[0].Apply.GetRequireApprovals())
+		})
+	}
+}

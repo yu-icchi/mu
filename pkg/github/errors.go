@@ -9,6 +9,7 @@ import (
 
 var (
 	ErrNotFound             = errors.New("not found")
+	errNotFile              = errors.New("not a file")
 	errUnexpectedStatus     = errors.New("unexpected status")
 	errUnsupportedEventType = errors.New("unsupported event type")
 )

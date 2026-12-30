@@ -77,7 +77,7 @@ You can also run `mu plan` from a comment at any time, for example for projects 
    ```
 
 2. Add the workflow below as `.github/workflows/mu.yaml`, and give the job access to your cloud credentials (see [Workflow](#workflow)).
-3. Open a pull request that changes `terraform/production`. mu comments the plan. Comment `mu apply` to apply it.
+3. Merge both files, then open a pull request that changes `terraform/production`. mu comments the plan. Comment `mu apply` to apply it.
 
 ## Workflow
 
@@ -188,7 +188,7 @@ projects:
 | `projects[].terraform.backend_config` | | | Map passed to `init` as `-backend-config=key=value`. |
 | `projects[].plan.paths` | yes | | Patterns of files that belong to the project, relative to `dir`. See [Path patterns](#path-patterns). At least one is required. |
 | `projects[].plan.auto` | | `false` | Plan automatically when matching files change in a pull request. |
-| `projects[].apply.require_approvals` | | `0` | Number of approving reviews required before `mu apply` runs for this project. Only the latest review of each reviewer with write access to the repository counts, and only if it approves the latest commit of the pull request. |
+| `projects[].apply.require_approvals` | | `0` | Number of approving reviews required before `mu apply` runs for this project. Only the latest review of each reviewer with write access to the repository counts, and only if it approves the latest commit of the pull request. Read from the default branch, see [Apply conditions](#apply-conditions). |
 | `projects[].lock_label_color` | | random | Color of the project's lock label, as a hex code without `#`, e.g. `d93f0b`. |
 
 When `backend_config` or `backend_config_path` is set, `terraform init` also runs with `-reconfigure`.
@@ -208,6 +208,13 @@ mu checks the file before it runs Terraform, and fails with `invalid config` whe
 | `!**/*.md` | excludes Markdown files matched by earlier patterns |
 
 Patterns are matched against the files changed in the pull request. Later patterns take precedence, so put exclusions (`!`) after the patterns they narrow.
+
+### Apply conditions
+
+`mu apply` takes the settings under `apply`, such as `require_approvals`, from the configuration file on the default branch of the repository. Otherwise a pull request could lower the number of approvals that it needs itself. A change of these settings takes effect once it is merged into the default branch, also for pull requests into other branches. All other settings come from the configuration file of the pull request.
+
+- The configuration file must exist on the default branch, at the path in `config_path`. Until it is merged there, `mu apply` applies nothing.
+- A project is found on the default branch by its `name`, `dir` and `workspace` together. If the pull request adds a project or changes one of these, the project needs as many approvals as the strictest project on the default branch, or its own `require_approvals` if that is higher.
 
 ### Environment variables
 
@@ -291,7 +298,7 @@ mu apply -p production
 mu apply -w staging
 ```
 
-For each target project, mu checks the required approvals, downloads the saved plan file and runs `terraform apply` with it. Only plans of the latest commit of the pull request are applied. If there is none, for example because new commits were pushed after the plan or because it was already applied, mu asks you to run `mu plan`. If only some of the projects have one, mu applies those and comments which projects it skipped.
+For each target project, mu checks the required approvals (see [Apply conditions](#apply-conditions)), downloads the saved plan file and runs `terraform apply` with it. Only plans of the latest commit of the pull request are applied. If there is none, for example because new commits were pushed after the plan or because it was already applied, mu asks you to run `mu plan`. If only some of the projects have one, mu applies those and comments which projects it skipped.
 
 Projects are applied one by one, and mu stops at the first failure. The plan files of the projects that were applied are deleted. Those of the others are kept, so `mu apply` can go on with them once the problem is solved. If Terraform reports that a saved plan is stale, because the failed apply already changed something, run `mu plan` again.
 
@@ -489,7 +496,7 @@ Limits:
 - **Terraform output can contain secrets.** Plan and apply output goes to pull request comments, the job summary and the job log, which everyone with read access to the repository can see. Mark secrets as sensitive in Terraform, and [mask](#masking-sensitive-values) known values as a safety net.
 - **Plan files contain sensitive values.** Plan files can include secrets in plain text, and Actions artifacts can be downloaded by anyone with read access to the repository. Set `MU_PLAN_ENCRYPTION_KEY` to [encrypt them](#encrypting-plan-files). mu deletes a plan file when it is applied, when `mu unlock` runs and when the pull request is closed. Until then, the plan files of earlier commits are kept too, although `mu apply` does not use them. Other plan files expire after `plan_retention_days` (7 by default).
 - **Only plan files from your own repository are applied.** Workflow runs for pull requests from forks run the fork's workflow files and can upload artifacts into your repository under any name, including the name of another pull request's plan file. `mu apply` ignores artifacts uploaded by runs whose head repository is not your repository. If a private repository sends write tokens to workflows from forks, plan pull requests from forks with the `mu plan` comment before `mu apply`. People with write access can still upload artifacts from their branches; [encrypting plan files](#encrypting-plan-files) also rejects plan files that were not made with your key.
-- **Approvals.** Anyone can approve a pull request in a public repository, so `apply.require_approvals` counts only reviewers with write access. An approval also stops counting when new commits are pushed, so that every applied change has been seen.
+- **Approvals.** Anyone can approve a pull request in a public repository, so `apply.require_approvals` counts only reviewers with write access. An approval also stops counting when new commits are pushed, so that every applied change has been seen. The number of approvals comes from the [default branch](#apply-conditions), so that a pull request cannot lower it, whatever branch it is opened into. Protect the default branch, since whoever can push to it can change the conditions.
 - **The GitHub token stays with mu.** mu removes `github_token` and `MU_PLAN_ENCRYPTION_KEY` from its environment when it starts, so Terraform and the pull request's code do not inherit them. Other secrets you pass to the step, such as cloud credentials, are still visible to them.
 - **The mu binary is pinned by checksum.** The action downloads mu from this repository's releases and checks its SHA-256 against the value in `action.yaml`, so a release asset replaced after the release is not run.
 - **Pin the action.** Use a tag such as `v0.0.13` or a commit SHA when you need to control upgrades.
@@ -514,8 +521,10 @@ Limits:
 | `Could not decrypt the plan file for the ... project` | The plan was encrypted with another key, for example before the key was changed, or the artifact was changed after `mu plan`. Run `mu plan` again. |
 | `There is no project to run mu plan on.`, `There is no project to plan.` or `The specified project could not be found.` | No project matches the changed files, no target is in the workspace given with `-w`, or the pull request does not change the project named with `-p` (no changed file matches its `plan.paths` or is under its `dir`). |
 | `Please limit to one target project.` | `mu import` and `mu state rm` work on one project at a time. Add `-p PROJECT`. |
-| `At least N approvals are required before running mu apply.` | The project has `apply.require_approvals`. Only approvals of the latest commit by people with write access count, so approvals from before the last push need to be given again. Get the approving reviews and comment `mu apply` again. |
-| `invalid config` | The [configuration file](#reference) has a mistake, which the message names: a missing or unknown key, a project name used twice, or an invalid pattern in `plan.paths`. |
+| `At least N approvals are required before running mu apply.` | The project has `apply.require_approvals`. Only approvals of the latest commit by people with write access count, so approvals from before the last push need to be given again. Get the approving reviews and comment `mu apply` again. If the number is not the one in your pull request, see [Apply conditions](#apply-conditions). |
+| `Nothing was applied, because ... does not exist on the default branch` | `mu apply` reads the [apply conditions](#apply-conditions) from the configuration file on the default branch, which has no file at `config_path`. Merge the configuration file there first. A file that the workflow generates is not enough. |
+| `the config file is outside the repository` | `config_path` points outside the repository, so `mu apply` cannot read the file from the default branch. Move the configuration file into the repository. |
+| `invalid config` | The [configuration file](#reference) has a mistake, which the message names: a missing or unknown key, a project name used twice, or an invalid pattern in `plan.paths`. If the message says `on the default branch`, the mistake is in the file there, so fix it on that branch. |
 | `terraform version mismatch` | The binary at `terraform.exec_path` is not the version in `terraform.version`. |
 | `Error acquiring the state lock` in the plan or apply output | A Terraform state lock is left from an interrupted run. Release it with `mu unlock -p PROJECT --force-unlock LOCK_ID`. |
 

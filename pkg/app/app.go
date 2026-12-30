@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/yu-icchi/mu/pkg/action"
@@ -189,6 +191,9 @@ func (a *App) executeIssueCommentEvent(ctx context.Context, event *github.IssueC
 		}
 		return a.executeTerraformPlan(ctx, prNum, sha, cfg, cmd)
 	case *command.Apply:
+		if err := a.useApplyConditionsOfDefaultBranch(ctx, pr, cfg); err != nil {
+			return err
+		}
 		return a.executeTerraformApply(ctx, prNum, sha, cfg, cmd)
 	case *command.Unlock:
 		return a.executeUnlock(ctx, prNum, cfg, cmd)
@@ -225,6 +230,63 @@ func (a *App) checkCheckedOutCommit(ctx context.Context, prNum int, sha string) 
 		return err
 	}
 	return fmt.Errorf("%w: checked out %s, latest %s", errOutdatedCheckout, commit.SHA, sha)
+}
+
+// useApplyConditionsOfDefaultBranch replaces the apply conditions in cfg, the config file that is
+// checked out, with those in the config file on the default branch. The checked out file is the one of
+// the pull request, which could otherwise lower the number of approvals that it needs itself. The
+// base branch would not do, since the author of a pull request chooses it. The default branch is also
+// where GitHub takes the workflow for comments from.
+func (a *App) useApplyConditionsOfDefaultBranch(
+	ctx context.Context, pr *github.PullRequest, cfg *config.Config,
+) error {
+	path, err := a.configPathInRepo()
+	if err != nil {
+		return err
+	}
+	data, err := a.github.GetFile(ctx, path, pr.DefaultBranch)
+	if errors.Is(err, github.ErrNotFound) {
+		// Without the file, nobody but the pull request says what its conditions are.
+		msg := fmt.Sprintf("%s\n:x: Nothing was applied, because `%s` does not exist on the default branch (`%s`). "+
+			"mu reads the apply conditions, such as `require_approvals`, from there. "+
+			"Please merge the configuration file into the default branch first.", muApplyMeta, path, pr.DefaultBranch)
+		if err := a.github.CreateIssueComment(ctx, pr.Number, msg); err != nil {
+			return err
+		}
+		return fmt.Errorf("%w: %w", errNoDefaultConfig, err)
+	}
+	if err != nil {
+		return err
+	}
+
+	trusted, err := config.Parse(data, config.WithDefaultTerraformVersion(a.defaultTerraformVersion))
+	if err == nil {
+		err = trusted.Validate()
+	}
+	if err != nil {
+		return fmt.Errorf("%s on the default branch %s: %w", path, pr.DefaultBranch, err)
+	}
+	cfg.UseApplyOf(trusted)
+	return nil
+}
+
+// configPathInRepo returns the slash-separated path of the config file relative to the root of the
+// repository. It returns an error for a file outside the repository, which no branch has.
+func (a *App) configPathInRepo() (string, error) {
+	path := a.configPath
+	if filepath.IsAbs(path) {
+		root, err := filepath.Abs(a.repoDir)
+		if err != nil {
+			return "", err
+		}
+		if path, err = filepath.Rel(root, path); err != nil {
+			return "", err
+		}
+	}
+	if !filepath.IsLocal(path) {
+		return "", fmt.Errorf("%w: %s", errConfigOutsideRepo, a.configPath)
+	}
+	return filepath.ToSlash(filepath.Clean(path)), nil
 }
 
 func (a *App) executeUnlock(ctx context.Context, prNum int, cfg *config.Config, cmd *command.Unlock) error {

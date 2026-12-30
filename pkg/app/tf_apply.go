@@ -42,7 +42,8 @@ func (a *App) tfApply(
 	if requireApprovals := projectCfg.Apply.GetRequireApprovals(); requireApprovals > 0 {
 		if approvals := reviews.Approves(sha); requireApprovals > approvals {
 			msg := fmt.Sprintf(":x: At least %d approvals are required before running `mu apply`. "+
-				"Only approvals of the latest commit (%s) by people with write access to the repository count.",
+				"Only approvals of the latest commit (%s) by people with write access to the repository count. "+
+				"The number comes from the configuration file on the default branch.",
 				requireApprovals, sha)
 			if err := a.github.CreateIssueComment(ctx, prNum, msg); err != nil {
 				return nil, err
