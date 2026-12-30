@@ -31,6 +31,11 @@ func (e *PullRequestEvent) Number() int {
 	return e.GetNumber()
 }
 
+// HeadSHA returns the head commit of the pull request when the event happened.
+func (e *PullRequestEvent) HeadSHA() string {
+	return e.GetPullRequest().GetHead().GetSHA()
+}
+
 func (g *github) Event() (Event, error) {
 	const (
 		githubEventName   = "GITHUB_EVENT_NAME"

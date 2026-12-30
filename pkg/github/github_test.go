@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"github.com/yu-icchi/mu/pkg/github/sdk"
 	sdkmock "github.com/yu-icchi/mu/pkg/github/sdk/mock"
 )
 
@@ -1760,6 +1764,7 @@ func TestGithub_DeleteArtifactsByNames(t *testing.T) {
 			},
 			prepare: func(ctx context.Context, m *mock, t *testing.T) {
 				m.actions.EXPECT().ListArtifacts(ctx, "test-owner", "test-repo", &githubv3.ListArtifactsOptions{
+					Name: new("test.tfplan"),
 					ListOptions: githubv3.ListOptions{
 						Page:    0,
 						PerPage: 100,
@@ -1795,6 +1800,7 @@ func TestGithub_DeleteArtifactsByNames(t *testing.T) {
 			},
 			prepare: func(ctx context.Context, m *mock, t *testing.T) {
 				m.actions.EXPECT().ListArtifacts(ctx, "test-owner", "test-repo", &githubv3.ListArtifactsOptions{
+					Name: new("test.tfplan"),
 					ListOptions: githubv3.ListOptions{
 						Page:    0,
 						PerPage: 100,
@@ -1817,6 +1823,7 @@ func TestGithub_DeleteArtifactsByNames(t *testing.T) {
 				}, nil)
 				m.actions.EXPECT().DeleteArtifact(ctx, "test-owner", "test-repo", int64(10)).Return(&githubv3.Response{}, nil)
 				m.actions.EXPECT().ListArtifacts(ctx, "test-owner", "test-repo", &githubv3.ListArtifactsOptions{
+					Name: new("test.tfplan"),
 					ListOptions: githubv3.ListOptions{
 						Page:    100,
 						PerPage: 100,
@@ -1845,6 +1852,7 @@ func TestGithub_DeleteArtifactsByNames(t *testing.T) {
 			},
 			prepare: func(ctx context.Context, m *mock, t *testing.T) {
 				m.actions.EXPECT().ListArtifacts(ctx, "test-owner", "test-repo", &githubv3.ListArtifactsOptions{
+					Name: new("test.tfplan"),
 					ListOptions: githubv3.ListOptions{
 						Page:    0,
 						PerPage: 100,
@@ -1867,4 +1875,93 @@ func TestGithub_DeleteArtifactsByNames(t *testing.T) {
 			require.ErrorIs(t, err, tt.expectErr)
 		})
 	}
+}
+
+// fakeArtifacts serves artifacts in pages of 100 like GitHub: a deletion moves the ones after it.
+type fakeArtifacts struct {
+	sdk.Actions
+	artifacts []*githubv3.Artifact
+	// gone are the IDs that are listed but no longer exist when they are deleted.
+	gone []int64
+}
+
+func newFakeArtifacts(names ...string) *fakeArtifacts {
+	f := &fakeArtifacts{}
+	for i, name := range names {
+		f.artifacts = append(f.artifacts, &githubv3.Artifact{ID: new(int64(i + 1)), Name: new(name)})
+	}
+	return f
+}
+
+func (f *fakeArtifacts) ListArtifacts(
+	_ context.Context, _, _ string, opts *githubv3.ListArtifactsOptions,
+) (*githubv3.ArtifactList, *githubv3.Response, error) {
+	var found []*githubv3.Artifact
+	for _, artifact := range f.artifacts {
+		if opts.Name == nil || *opts.Name == artifact.GetName() {
+			found = append(found, artifact)
+		}
+	}
+	page := max(opts.Page, 1)
+	start, end := min((page-1)*opts.PerPage, len(found)), min(page*opts.PerPage, len(found))
+	resp := &githubv3.Response{}
+	if end < len(found) {
+		resp.NextPage = page + 1
+	}
+	return &githubv3.ArtifactList{Artifacts: found[start:end]}, resp, nil
+}
+
+func (f *fakeArtifacts) DeleteArtifact(_ context.Context, _, _ string, id int64) (*githubv3.Response, error) {
+	if slices.Contains(f.gone, id) {
+		return nil, &githubv3.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}}
+	}
+	f.artifacts = slices.DeleteFunc(f.artifacts, func(a *githubv3.Artifact) bool { return a.GetID() == id })
+	return &githubv3.Response{}, nil
+}
+
+func (f *fakeArtifacts) names() []string {
+	names := make([]string, 0, len(f.artifacts))
+	for _, artifact := range f.artifacts {
+		names = append(names, artifact.GetName())
+	}
+	return names
+}
+
+func TestGithub_DeleteArtifacts(t *testing.T) {
+	t.Parallel()
+	isPlan := func(name string) bool { return strings.HasPrefix(name, "plan-") }
+
+	t.Run("several pages", func(t *testing.T) {
+		t.Parallel()
+		// 250 artifacts, of which every other one is a plan.
+		var names, expect []string
+		for i := range 125 {
+			other := fmt.Sprintf("other-%d", i)
+			names = append(names, fmt.Sprintf("plan-%d", i), other)
+			expect = append(expect, other)
+		}
+		actions := newFakeArtifacts(names...)
+		gh := &github{actions: actions}
+		require.NoError(t, gh.DeleteArtifacts(context.Background(), isPlan))
+		require.Equal(t, expect, actions.names())
+	})
+
+	t.Run("one that is gone already", func(t *testing.T) {
+		t.Parallel()
+		actions := newFakeArtifacts("plan-1", "plan-2")
+		actions.gone = []int64{1}
+		gh := &github{actions: actions}
+		require.NoError(t, gh.DeleteArtifacts(context.Background(), isPlan))
+		require.Equal(t, []string{"plan-1"}, actions.names())
+	})
+
+	t.Run("failed to delete", func(t *testing.T) {
+		t.Parallel()
+		m := newMock(gomock.NewController(t))
+		ctx := context.Background()
+		m.actions.EXPECT().ListArtifacts(ctx, "test-owner", "test-repo", gomock.Any()).
+			Return(&githubv3.ArtifactList{Artifacts: newFakeArtifacts("plan-1").artifacts}, &githubv3.Response{}, nil)
+		m.actions.EXPECT().DeleteArtifact(ctx, "test-owner", "test-repo", int64(1)).Return(nil, assert.AnError)
+		require.ErrorIs(t, newTestGithub(m).DeleteArtifacts(ctx, isPlan), assert.AnError)
+	})
 }

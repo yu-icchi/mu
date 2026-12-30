@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/yu-icchi/mu/pkg/action"
@@ -54,35 +56,60 @@ func (a *App) executeTerraformAutoPlan(
 		}
 	}()
 
+	return a.planProjects(ctx, prNum, sha, projects, &command.Plan{})
+}
+
+// planProjects plans projects at the commit sha and uploads their plan files. The projects do not
+// depend on each other, so one that fails does not keep the others from being planned and
+// uploaded. The error has every failure.
+func (a *App) planProjects(
+	ctx context.Context, prNum int, sha string, projects config.Projects, cmd *command.Plan,
+) error {
+	// This commit may have been planned before, for example with other variables. Delete those
+	// plans first: if this run fails or is cancelled, mu apply must not apply an outdated plan.
+	// Plans of other commits have other names, so mu apply does not find them.
+	artifactNames := make([]string, 0, len(projects))
+	for _, project := range projects {
+		artifactNames = append(artifactNames, a.genArtifactName(project.Name, project.Workspace, prNum, sha))
+	}
+	if err := a.github.DeleteArtifactsByNames(ctx, artifactNames); err != nil {
+		return err
+	}
+
 	outputProjects := make(OutputProjects, 0, len(projects))
 	artifacts := make([]*artifact.Artifact, 0, len(projects))
-	for _, project := range projects {
-		out, err := a.tfPlan(ctx, prNum, sha, project, &command.Plan{})
+	var errs []error
+	for i, project := range projects {
+		out, err := a.tfPlan(ctx, prNum, sha, project, cmd)
 		if err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("%s: %w", project.Name, err))
+			if ctx.Err() != nil {
+				break
+			}
+			continue
 		}
-		outputProjects = append(outputProjects, &OutputProject{
-			Name:      project.Name,
-			Dir:       project.Dir,
-			Workspace: project.Workspace,
-			Mode:      "plan",
-			Result:    out.result,
-			ActionURL: action.RunURL(),
-		})
+		outputProjects = append(outputProjects, a.genOutputProject(project, "plan", out.result))
 		artifacts = append(artifacts, &artifact.Artifact{
-			Name:      a.genArtifactName(project.Name, project.Workspace, prNum),
+			Name:      artifactNames[i],
 			Path:      out.path,
 			Overwrite: true,
 		})
 	}
+	if len(artifacts) > 0 {
+		if err := a.uploadPlans(outputProjects, artifacts); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
 
-	outputProjectsStr, err := json.Marshal(outputProjects)
-	if err != nil {
+// uploadPlans sets the outputs of the action for the planned projects, and has the next step of
+// the action upload their plan files.
+func (a *App) uploadPlans(projects OutputProjects, artifacts []*artifact.Artifact) error {
+	if err := a.outputProjects(projects); err != nil {
 		return err
 	}
-	_ = a.action.Output("projects", string(outputProjectsStr))
-
-	err = artifact.UploadArtifacts(&artifact.UploadArtifactParams{
+	err := artifact.UploadArtifacts(&artifact.UploadArtifactParams{
 		Version:       a.uploadArtifactVersion,
 		Dir:           a.uploadArtifactDir,
 		Artifacts:     artifacts,
@@ -92,6 +119,27 @@ func (a *App) executeTerraformAutoPlan(
 		return err
 	}
 	_ = a.action.Output("upload_artifact", "true")
+	return nil
+}
+
+func (a *App) genOutputProject(project *config.Project, mode, result string) *OutputProject {
+	return &OutputProject{
+		Name:      project.Name,
+		Dir:       project.Dir,
+		Workspace: project.Workspace,
+		Mode:      mode,
+		Result:    result,
+		ActionURL: action.RunURL(),
+	}
+}
+
+// outputProjects sets the projects output of the action.
+func (a *App) outputProjects(projects OutputProjects) error {
+	str, err := json.Marshal(projects)
+	if err != nil {
+		return err
+	}
+	_ = a.action.Output("projects", string(str))
 	return nil
 }
 
@@ -145,58 +193,29 @@ func (a *App) executeTerraformPlan(
 		return nil
 	}
 
-	outputProjects := make(OutputProjects, 0, len(projects))
-	artifacts := make([]*artifact.Artifact, 0, len(projects))
-	for _, project := range projects {
-		// A project named with -p is found whether or not this pull request changes it.
-		if !project.IsChangedBy(modifiedFiles) {
-			a.logger.Info("skip: not changed by this pull request", log.String("project", project.Name))
-			continue
-		}
-
-		out, err := a.tfPlan(ctx, prNum, sha, project, cmd)
-		if err != nil {
-			return err
-		}
-		outputProjects = append(outputProjects, &OutputProject{
-			Name:      project.Name,
-			Dir:       project.Dir,
-			Workspace: project.Workspace,
-			Mode:      "plan",
-			Result:    out.result,
-			ActionURL: action.RunURL(),
-		})
-		artifacts = append(artifacts, &artifact.Artifact{
-			Name:      a.genArtifactName(project.Name, project.Workspace, prNum),
-			Path:      out.path,
-			Overwrite: true,
-		})
-	}
-	if len(outputProjects) == 0 {
+	projects = a.changedProjects(projects, modifiedFiles)
+	if len(projects) == 0 {
 		const msg = "The specified project could not be found."
 		if err := a.github.CreateIssueComment(ctx, prNum, msg); err != nil {
 			return err
 		}
 		return nil
 	}
+	return a.planProjects(ctx, prNum, sha, projects, cmd)
+}
 
-	outputProjectsStr, err := json.Marshal(outputProjects)
-	if err != nil {
-		return err
+// changedProjects returns the projects that modifiedFiles change. A project named with -p is
+// found whether or not the pull request changes it.
+func (a *App) changedProjects(projects config.Projects, modifiedFiles []string) config.Projects {
+	changed := make(config.Projects, 0, len(projects))
+	for _, project := range projects {
+		if !project.IsChangedBy(modifiedFiles) {
+			a.logger.Info("skip: not changed by this pull request", log.String("project", project.Name))
+			continue
+		}
+		changed = append(changed, project)
 	}
-	_ = a.action.Output("projects", string(outputProjectsStr))
-
-	err = artifact.UploadArtifacts(&artifact.UploadArtifactParams{
-		Version:       a.uploadArtifactVersion,
-		Dir:           a.uploadArtifactDir,
-		Artifacts:     artifacts,
-		RetentionDays: a.planRetentionDays,
-	})
-	if err != nil {
-		return err
-	}
-	_ = a.action.Output("upload_artifact", "true")
-	return nil
+	return changed
 }
 
 // findProjectConfigs returns the projects a command targets. Given a project name (-p), it
@@ -259,42 +278,8 @@ func (a *App) executeTerraformApply(
 		return nil
 	}
 
-	artifactNames := make([]string, 0, len(projects))
-	for _, project := range projects {
-		artifactName := a.genArtifactName(project.Name, project.Workspace, prNum)
-		artifactNames = append(artifactNames, artifactName)
-	}
-	artifacts, err := a.github.MultiGetArtifactsByNames(ctx, artifactNames)
-	if err != nil {
-		return err
-	}
-
-	outputProjects := make(OutputProjects, 0, len(projects))
-	deleteArtifactNames := make([]string, 0, len(projects))
-	for _, project := range projects {
-		// A project named with -p is found whether or not this pull request changes it.
-		if !project.IsChangedBy(modifiedFiles) {
-			a.logger.Info("skip: not changed by this pull request", log.String("project", project.Name))
-			continue
-		}
-
-		artifactName := a.genArtifactName(project.Name, project.Workspace, prNum)
-		artifactFile := artifacts.Get(artifactName)
-		out, err := a.tfApply(ctx, prNum, sha, project, artifactFile, reviews)
-		if err != nil {
-			return err
-		}
-		outputProjects = append(outputProjects, &OutputProject{
-			Name:      project.Name,
-			Dir:       project.Dir,
-			Workspace: project.Workspace,
-			Mode:      "apply",
-			Result:    out.result,
-			ActionURL: action.RunURL(),
-		})
-		deleteArtifactNames = append(deleteArtifactNames, artifactName)
-	}
-	if len(outputProjects) == 0 {
+	projects = a.changedProjects(projects, modifiedFiles)
+	if len(projects) == 0 {
 		const msg = "The specified project could not be found."
 		if err := a.github.CreateIssueComment(ctx, prNum, msg); err != nil {
 			return err
@@ -302,16 +287,62 @@ func (a *App) executeTerraformApply(
 		return nil
 	}
 
-	outputProjectsStr, err := json.Marshal(outputProjects)
+	artifactNames := make([]string, 0, len(projects))
+	for _, project := range projects {
+		artifactNames = append(artifactNames, a.genArtifactName(project.Name, project.Workspace, prNum, sha))
+	}
+	artifacts, err := a.github.MultiGetArtifactsByNames(ctx, artifactNames)
 	if err != nil {
 		return err
 	}
-	_ = a.action.Output("projects", string(outputProjectsStr))
-
-	if err := a.github.DeleteArtifactsByNames(ctx, deleteArtifactNames); err != nil {
-		return err
+	planned := make(config.Projects, 0, len(projects))
+	var skipped []string
+	for i, project := range projects {
+		if artifacts.Get(artifactNames[i]) == nil {
+			skipped = append(skipped, fmt.Sprintf("`%s`", project.Name))
+			continue
+		}
+		planned = append(planned, project)
 	}
-	return nil
+	switch {
+	case len(planned) == 0:
+		// tfApply explains that there is no plan to apply.
+		planned = projects
+	case len(skipped) > 0:
+		// They may have been applied by an earlier mu apply that failed at another project.
+		// Like the message for a missing plan file, this one is hidden by the next plan.
+		msg := fmt.Sprintf("%s\nSkipped %s: there is no saved plan of the latest commit (%s). "+
+			"Unless it was already applied, run `mu plan` and then `mu apply` again.",
+			muPlanMeta, strings.Join(skipped, ", "), sha)
+		if err := a.github.CreateIssueComment(ctx, prNum, msg); err != nil {
+			return err
+		}
+	}
+
+	applied := make(config.Projects, 0, len(planned))
+	outputProjects := make(OutputProjects, 0, len(planned))
+	var applyErr error
+	for _, project := range planned {
+		artifactFile := artifacts.Get(a.genArtifactName(project.Name, project.Workspace, prNum, sha))
+		out, err := a.tfApply(ctx, prNum, sha, project, artifactFile, reviews)
+		if err != nil {
+			applyErr = fmt.Errorf("%s: %w", project.Name, err)
+			break
+		}
+		applied = append(applied, project)
+		outputProjects = append(outputProjects, a.genOutputProject(project, "apply", out.result))
+	}
+	if len(applied) == 0 {
+		return applyErr
+	}
+
+	// Also when a later project failed: a plan can be applied only once, so mu apply can go on with
+	// the others only if the plans that were applied are gone.
+	return errors.Join(
+		applyErr,
+		a.outputProjects(outputProjects),
+		a.github.DeleteArtifacts(ctx, a.matchPlanArtifacts(applied, prNum)),
+	)
 }
 
 func (a *App) executeTerraformImport(
@@ -348,9 +379,8 @@ func (a *App) executeTerraformImport(
 	}
 	project := projects[0]
 
-	artifactName := a.genArtifactName(project.Name, project.Workspace, prNum)
-	artifactNames := []string{artifactName}
-	artifacts, err := a.github.MultiGetArtifactsByNames(ctx, artifactNames)
+	artifactName := a.genArtifactName(project.Name, project.Workspace, prNum, sha)
+	artifacts, err := a.github.MultiGetArtifactsByNames(ctx, []string{artifactName})
 	if err != nil {
 		return err
 	}
@@ -363,7 +393,7 @@ func (a *App) executeTerraformImport(
 	}
 
 	// The Terraform state file may have changed, so the plan file will be deleted.
-	if err := a.github.DeleteArtifactsByNames(ctx, artifactNames); err != nil {
+	if err := a.github.DeleteArtifacts(ctx, a.matchPlanArtifacts(projects, prNum)); err != nil {
 		return err
 	}
 	return nil
@@ -451,10 +481,33 @@ func (a *App) genPlanFilename(name, workspace string, prNum int) string {
 	return fmt.Sprintf("%s_%s_%d.tfplan", name, workspace, prNum)
 }
 
-func (a *App) genArtifactName(name, workspace string, prNum int) string {
+// genArtifactName returns the name of the artifact that holds the plan of a project at the commit
+// sha. The commit is a part of the name so that mu apply finds only plans of the commit it
+// applies, and not one left from before the last push.
+func (a *App) genArtifactName(name, workspace string, prNum int, sha string) string {
+	return a.genArtifactBaseName(name, workspace, prNum) + "_" + sha
+}
+
+func (a *App) genArtifactBaseName(name, workspace string, prNum int) string {
 	name = artifactNameEscaper.Replace(name)
 	workspace = artifactNameEscaper.Replace(workspace)
 	return fmt.Sprintf("mu_%s_%s_%d", name, workspace, prNum)
+}
+
+// artifactCommitRegex matches the commit, a SHA-1 or SHA-256 hash, at the end of an artifact name.
+var artifactCommitRegex = regexp.MustCompile("_(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+
+// matchPlanArtifacts returns a function that reports whether an artifact holds a plan of one of
+// projects for the pull request prNum, whatever the commit. It takes the name of the artifact.
+func (a *App) matchPlanArtifacts(projects config.Projects, prNum int) func(name string) bool {
+	baseNames := make(map[string]bool, len(projects))
+	for _, project := range projects {
+		baseNames[a.genArtifactBaseName(project.Name, project.Workspace, prNum)] = true
+	}
+	return func(name string) bool {
+		// Versions of mu up to v0.0.12 saved plans under the name without a commit.
+		return baseNames[artifactCommitRegex.ReplaceAllString(name, "")]
+	}
 }
 
 func (a *App) genProgressLabel(prNum int) string {
