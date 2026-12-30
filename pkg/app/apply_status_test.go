@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -105,7 +106,13 @@ type testCommands struct {
 	pr       *github.PullRequest
 	statuses map[string]*github.CommitStatus
 	plans    savedPlans
-	comments []string
+	// infos are the files that the artifacts have besides the plan files, by the directory of the project.
+	infos map[string][]byte
+	// changes are those of the base branch since the plan, and compared the commit that it is asked for.
+	changes    *github.BranchChanges
+	changesErr error
+	compared   string
+	comments   []string
 	// empty are the projects whose plan has no changes, and failed those whose plan or apply fails.
 	empty, failed []string
 }
@@ -116,8 +123,14 @@ func newTestCommands(t *testing.T) *testCommands {
 	app.uploadArtifactDir = filepath.Join(t.TempDir(), "upload")
 	app.allowCommands = []string{"plan", "apply", "import", "state"}
 	cfg, files := newTestProjects(t)
-	r := &testCommands{app: app, m: m, cfg: cfg, pr: newTestPullRequest("clean"), statuses: map[string]*github.CommitStatus{}}
+	r := &testCommands{
+		app: app, m: m, cfg: cfg, pr: newTestPullRequest("clean"),
+		statuses: map[string]*github.CommitStatus{},
+		infos:    map[string][]byte{},
+		changes:  &github.BranchChanges{HasCommit: true, IsComplete: true},
+	}
 	r.pr.HeadSHA = testCommits[1]
+	app.repoDir = newTestRepo(t, r.pr.HeadSHA)
 
 	anyCtx := gomock.Any()
 	gh := m.github.EXPECT()
@@ -133,11 +146,12 @@ func newTestCommands(t *testing.T) *testCommands {
 		return nil
 	}).AnyTimes()
 	gh.CreateCommitStatus(anyCtx, gomock.Any()).DoAndReturn(func(_ context.Context, status *github.CommitStatus) error {
-		assert.Equal(t, testCommits[1], status.Sha)
+		assert.Equal(t, r.pr.HeadSHA, status.Sha)
 		r.statuses[status.Context] = status
 		return nil
 	}).AnyTimes()
-	gh.SucceededStatuses(anyCtx, testCommits[1]).DoAndReturn(func(context.Context, string) (map[string]bool, error) {
+	gh.SucceededStatuses(anyCtx, gomock.Any()).DoAndReturn(func(_ context.Context, sha string) (map[string]bool, error) {
+		assert.Equal(t, r.pr.HeadSHA, sha)
 		succeeded := map[string]bool{}
 		for name, status := range r.statuses {
 			if status.Status == github.SuccessStatus {
@@ -154,7 +168,17 @@ func newTestCommands(t *testing.T) *testCommands {
 	gh.DeleteArtifacts(anyCtx, gomock.Any()).DoAndReturn(
 		func(ctx context.Context, match func(string) bool) error { return r.plans.delete(ctx, match) }).AnyTimes()
 	gh.DownloadArtifact(anyCtx, gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
-	m.archive.EXPECT().Decompress(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+	gh.ListBranchChanges(anyCtx, gomock.Any(), "release").DoAndReturn(
+		func(_ context.Context, commit, _ string) (*github.BranchChanges, error) {
+			r.compared = commit
+			return r.changes, r.changesErr
+		}).AnyTimes()
+	m.archive.EXPECT().Decompress(gomock.Any(), gomock.Any()).DoAndReturn(func(dir, src string) error {
+		if r.infos[dir] == nil {
+			return nil
+		}
+		return os.WriteFile(strings.TrimSuffix(src, ".zip")+".json", r.infos[dir], 0o600)
+	}).AnyTimes()
 
 	tf := m.terraform.EXPECT()
 	tf.Setup(anyCtx).Return(nil).AnyTimes()
@@ -170,7 +194,7 @@ func newTestCommands(t *testing.T) *testCommands {
 				return &terraform.Output{HasError: true}, nil
 			}
 			// The action uploads the plan file in its next step.
-			r.plans = append(r.plans, "mu_"+project+"__1_"+testCommits[1])
+			r.plans = append(r.plans, "mu_"+project+"__1_"+r.pr.HeadSHA)
 			return &terraform.Output{IsEmptyPlan: slices.Contains(r.empty, project)}, nil
 		}).AnyTimes()
 	tf.Apply(anyCtx, gomock.Any(), gomock.Any()).DoAndReturn(
@@ -182,11 +206,24 @@ func newTestCommands(t *testing.T) *testCommands {
 }
 
 func (r *testCommands) autoPlan() error {
+	defer r.upload()
 	return r.app.executeTerraformAutoPlan(context.Background(), 1, r.pr.HeadSHA, r.cfg)
 }
 
 func (r *testCommands) plan(project string) error {
+	defer r.upload()
 	return r.app.executeTerraformPlan(context.Background(), 1, r.pr.HeadSHA, r.cfg, &command.Plan{Project: project})
+}
+
+// upload takes the files for the artifacts away, since mu apply runs on another machine.
+func (r *testCommands) upload() {
+	for _, project := range r.cfg.Projects {
+		path := filepath.Join(project.Dir, project.Name+"__1.tfplan.json")
+		if info, err := os.ReadFile(path); err == nil {
+			r.infos[project.Dir] = info
+			_ = os.Remove(path)
+		}
+	}
 }
 
 func (r *testCommands) apply(project string) error {

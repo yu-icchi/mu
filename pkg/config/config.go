@@ -42,7 +42,7 @@ func (c *Config) GetProject(name string) *Project {
 // could rename a project, or point one without conditions at the dir of another. The conditions of a
 // project that trusted does not have are the strictest ones there, or its own if they are stricter.
 func (c *Config) UseApplyOf(trusted *Config) {
-	strictest := &Apply{RequireMergeable: new(false)}
+	strictest := &Apply{RequireMergeable: new(false), RequireUndiverged: new(false)}
 	for _, project := range trusted.Projects {
 		strictest = strictest.stricter(project.Apply)
 	}
@@ -268,8 +268,9 @@ func (p *Plan) HasMatchedPaths(baseDir string, files []string) bool {
 }
 
 type Apply struct {
-	RequireApprovals int   `yaml:"require_approvals"`
-	RequireMergeable *bool `yaml:"require_mergeable"`
+	RequireApprovals  int   `yaml:"require_approvals"`
+	RequireMergeable  *bool `yaml:"require_mergeable"`
+	RequireUndiverged *bool `yaml:"require_undiverged"`
 }
 
 // GetRequireMergeable reports whether GitHub has to allow merging the pull request before it is
@@ -278,11 +279,18 @@ func (a *Apply) GetRequireMergeable() bool {
 	return a == nil || a.RequireMergeable == nil || *a.RequireMergeable
 }
 
+// GetRequireUndiverged reports whether a plan is applied only if the base branch has not changed the
+// project since. It is the default.
+func (a *Apply) GetRequireUndiverged() bool {
+	return a == nil || a.RequireUndiverged == nil || *a.RequireUndiverged
+}
+
 // stricter returns the stricter one of each condition in a and b.
 func (a *Apply) stricter(b *Apply) *Apply {
 	return &Apply{
-		RequireApprovals: max(a.GetRequireApprovals(), b.GetRequireApprovals()),
-		RequireMergeable: new(a.GetRequireMergeable() || b.GetRequireMergeable()),
+		RequireApprovals:  max(a.GetRequireApprovals(), b.GetRequireApprovals()),
+		RequireMergeable:  new(a.GetRequireMergeable() || b.GetRequireMergeable()),
+		RequireUndiverged: new(a.GetRequireUndiverged() || b.GetRequireUndiverged()),
 	}
 }
 

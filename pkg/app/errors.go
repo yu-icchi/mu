@@ -18,6 +18,7 @@ var (
 	errNotMergeable       = errors.New("the pull request cannot be merged")
 	errNoWriteAccess      = errors.New("write access is required")
 	errOutdatedCheckout   = errors.New("the latest commit is not checked out")
+	errOutdatedPlan       = errors.New("the base branch changed the project after the plan")
 	errNoDefaultConfig    = errors.New("the default branch has no config file")
 	errConfigOutsideRepo  = errors.New("the config file is outside the repository")
 	// errPlanFileEncrypted is returned when an encrypted plan file is applied without the key.

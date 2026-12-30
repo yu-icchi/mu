@@ -133,16 +133,23 @@ func TestCheckedOut_otherOwner(t *testing.T) {
 	assert.Equal(t, r.merge, commit.SHA)
 }
 
-func TestCommit_HasCodeOf(t *testing.T) {
+func TestCommit_ofPullRequest(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name   string
 		commit *Commit
-		expect bool
+		// hasCode is whether the commit has the code of head, and base the commit that it merges with it.
+		hasCode bool
+		base    string
 	}{
-		{name: "the latest commit", commit: &Commit{SHA: "head", Parents: []string{"previous"}}, expect: true},
-		{name: "merged into the base branch", commit: &Commit{SHA: "merge", Parents: []string{"base", "head"}}, expect: true},
-		{name: "the base branch merged into it", commit: &Commit{SHA: "merge", Parents: []string{"head", "base"}}, expect: true},
+		{name: "the latest commit", commit: &Commit{SHA: "head", Parents: []string{"previous"}}, hasCode: true, base: "head"},
+		{name: "merged into the base branch", commit: &Commit{SHA: "merge", Parents: []string{"base", "head"}}, hasCode: true, base: "base"},
+		{name: "the base branch merged into it", commit: &Commit{SHA: "merge", Parents: []string{"head", "base"}}, hasCode: true, base: "base"},
+		{
+			name:    "the latest commit is a merge itself",
+			commit:  &Commit{SHA: "head", Parents: []string{"previous", "earlier base"}},
+			hasCode: true, base: "head",
+		},
 		{name: "the merge of an earlier commit", commit: &Commit{SHA: "merge", Parents: []string{"base", "previous"}}},
 		{name: "an earlier commit", commit: &Commit{SHA: "previous", Parents: []string{"base"}}},
 		{name: "a commit that a force push removed", commit: &Commit{SHA: "removed", Parents: []string{"head"}}},
@@ -151,7 +158,8 @@ func TestCommit_HasCodeOf(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.expect, tt.commit.HasCodeOf("head"))
+			assert.Equal(t, tt.hasCode, tt.commit.HasCodeOf("head"))
+			assert.Equal(t, tt.base, tt.commit.BaseOf("head"))
 		})
 	}
 }

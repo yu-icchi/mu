@@ -43,6 +43,7 @@ type Github interface {
 	SucceededStatuses(ctx context.Context, sha string) (map[string]bool, error)
 	GetPullRequest(ctx context.Context, number int) (*PullRequest, error)
 	MergeBlockers(ctx context.Context, number int, sha string, isOwn func(name string) bool) ([]string, error)
+	ListBranchChanges(ctx context.Context, commit, branch string) (*BranchChanges, error)
 	GetFile(ctx context.Context, path, branch string) ([]byte, error)
 	CanPush(ctx context.Context, login string) (bool, error)
 	MultiGetArtifactsByNames(ctx context.Context, names []string) (Artifacts, error)
@@ -64,7 +65,9 @@ type PullRequest struct {
 	HeadSHA   string
 	// DefaultBranch is the default branch of the repository that the pull request was opened in, which
 	// is not always the branch that it will be merged into. Only GetPullRequest sets it.
-	DefaultBranch  string
+	DefaultBranch string
+	// BaseBranch is the branch that the pull request will be merged into. Only GetPullRequest sets it.
+	BaseBranch     string
 	MergeableState string
 	Labels         []*Label
 }
@@ -529,12 +532,7 @@ func (g *github) ListFiles(ctx context.Context, number int) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, commitFile := range resp.commitFiles {
-			files = append(files, commitFile.GetFilename())
-			if commitFile.GetStatus() == "renamed" {
-				files = append(files, commitFile.GetPreviousFilename())
-			}
-		}
+		files = append(files, changedFiles(resp.commitFiles)...)
 		if resp.nextPage == 0 {
 			break
 		}
@@ -584,6 +582,18 @@ func (g *github) CreateCommitStatus(ctx context.Context, commitStatus *CommitSta
 	return err
 }
 
+// changedFiles returns the names of files, and the previous ones of those that were renamed.
+func changedFiles(files []*githubv3.CommitFile) []string {
+	names := make([]string, 0, len(files))
+	for _, file := range files {
+		names = append(names, file.GetFilename())
+		if file.GetStatus() == "renamed" {
+			names = append(names, file.GetPreviousFilename())
+		}
+	}
+	return names
+}
+
 func (g *github) GetPullRequest(ctx context.Context, number int) (*PullRequest, error) {
 	pr, err := g.getPullRequest(ctx, number)
 	if err != nil {
@@ -603,6 +613,7 @@ func (g *github) GetPullRequest(ctx context.Context, number int) (*PullRequest, 
 		CreatedAt:      pr.GetCreatedAt().Time,
 		HeadSHA:        pr.GetHead().GetSHA(),
 		DefaultBranch:  pr.GetBase().GetRepo().GetDefaultBranch(),
+		BaseBranch:     pr.GetBase().GetRef(),
 		MergeableState: pr.GetMergeableState(),
 		Labels:         labels,
 	}
@@ -625,6 +636,40 @@ func (g *github) getPullRequest(ctx context.Context, number int) (*githubv3.Pull
 		backoff.WithBackOff(backoff.NewExponentialBackOff()),
 		backoff.WithMaxTries(5),
 	)
+}
+
+// maxComparedFiles is the number of files that GitHub lists at most when it compares commits.
+const maxComparedFiles = 300
+
+// BranchChanges is what a branch has that a commit does not.
+type BranchChanges struct {
+	// HasCommit is whether the branch has the commit. It does not have the head of a pull request, or a
+	// commit that a force push removed.
+	HasCommit bool
+	// Files are the files that the branch changed since it had the commit, or since the commit branched
+	// off from it.
+	Files []string
+	// IsComplete is false if there may be more files, because GitHub does not list all of them.
+	IsComplete bool
+}
+
+// ListBranchChanges returns the changes of branch since commit. The error is ErrNotFound if GitHub does
+// not know the commit or the branch.
+func (g *github) ListBranchChanges(ctx context.Context, commit, branch string) (*BranchChanges, error) {
+	// Pages are about the commits. The first one has all files, whatever its size.
+	opts := &githubv3.ListOptions{PerPage: 1}
+	comparison, _, err := g.repositories.CompareCommits(ctx, g.owner, g.repo, commit, "refs/heads/"+branch, opts)
+	if IsErrNotFound(err) {
+		return nil, fmt.Errorf("compare %s with the branch %s: %w", commit, branch, ErrNotFound)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &BranchChanges{
+		HasCommit:  slices.Contains([]string{"ahead", "identical"}, comparison.GetStatus()),
+		Files:      changedFiles(comparison.Files),
+		IsComplete: len(comparison.Files) < maxComparedFiles,
+	}, nil
 }
 
 // GetFile returns the content of a file at the latest commit of branch. path is relative to the root

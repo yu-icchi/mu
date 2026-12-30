@@ -226,7 +226,9 @@ func TestApp_selectsWorkspaceAfterInit(t *testing.T) {
 			run: func(app *App) error {
 				applied := *project
 				applied.Dir = t.TempDir()
-				_, err := app.tfApply(ctx, 1, "test-sha", &applied, &github.Artifact{ID: 1}, nil)
+				applied.Apply = &config.Apply{RequireUndiverged: new(false)}
+				pr := &github.PullRequest{Number: 1, HeadSHA: "test-sha"}
+				_, err := app.tfApply(ctx, pr, &applied, &github.Artifact{ID: 1}, nil)
 				return err
 			},
 		},
@@ -395,6 +397,10 @@ func TestApp_planProjects(t *testing.T) {
 				for _, project := range cfg.Projects {
 					if slices.Contains(tt.uploaded, project.Name) {
 						assert.Contains(t, string(file), "name: "+artifactName(project.Name)+"\n")
+						// The plan file and what mu apply has to know about it.
+						path := filepath.Join(project.Dir, project.Name+"__1.tfplan")
+						assert.Contains(t, string(file), "path: |-\n          "+path+"\n          "+path+".json\n")
+						assert.FileExists(t, path+".json")
 						assert.Contains(t, string(output), `"name":"`+project.Name+`"`)
 					} else {
 						assert.NotContains(t, string(file), artifactName(project.Name))
@@ -489,6 +495,9 @@ func TestApp_executeTerraformApply_savedPlans(t *testing.T) {
 			t.Parallel()
 			app, m := newTestAppAndMock(gomock.NewController(t))
 			cfg, files := newTestProjects(t)
+			for _, project := range cfg.Projects {
+				project.Apply = &config.Apply{RequireUndiverged: new(false)}
+			}
 			ctx := context.Background()
 			saved := slices.Clone(tt.saved)
 

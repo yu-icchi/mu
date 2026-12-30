@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -86,6 +87,7 @@ func (a *App) planProjects(
 	outputProjects := make(OutputProjects, 0, len(projects))
 	artifacts := make([]*artifact.Artifact, 0, len(projects))
 	applied := make(map[string]bool, len(projects))
+	info := a.newPlanInfo(ctx, sha)
 	var errs []error
 	for i, project := range projects {
 		out, err := a.tfPlan(ctx, prNum, sha, project, cmd)
@@ -100,10 +102,15 @@ func (a *App) planProjects(
 			}
 			continue
 		}
+		infoPath := filepath.Join(project.Dir, a.genPlanFilename(project.Name, project.Workspace, prNum)+planInfoExt)
+		if err := info.write(infoPath); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", project.Name, err))
+			continue
+		}
 		outputProjects = append(outputProjects, a.genOutputProject(project, "plan", out.result))
 		artifacts = append(artifacts, &artifact.Artifact{
 			Name:      artifactNames[i],
-			Path:      out.path,
+			Paths:     []string{out.path, infoPath},
 			Overwrite: true,
 		})
 	}
@@ -354,7 +361,7 @@ func (a *App) executeTerraformApply(
 			isMergeable = true
 		}
 		artifactFile := artifacts.Get(a.genArtifactName(project.Name, project.Workspace, prNum, sha))
-		out, err := a.tfApply(ctx, prNum, sha, project, artifactFile, reviews)
+		out, err := a.tfApply(ctx, pr, project, artifactFile, reviews)
 		if err != nil {
 			applyErr = fmt.Errorf("%s: %w", project.Name, err)
 			if !errors.Is(err, errNotFoundPlanFile) {

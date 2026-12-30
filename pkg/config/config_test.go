@@ -593,14 +593,28 @@ func TestConfig_UseApplyOf(t *testing.T) {
 	}
 }
 
-func TestConfig_UseApplyOf_requireMergeable(t *testing.T) {
+// The conditions that are on by default follow the same rules.
+func TestConfig_UseApplyOf_defaultConditions(t *testing.T) {
 	t.Parallel()
+	for key, get := range map[string]func(*Apply) bool{
+		"require_mergeable":  (*Apply).GetRequireMergeable,
+		"require_undiverged": (*Apply).GetRequireUndiverged,
+	} {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			testUseApplyOfDefaultCondition(t, key, get)
+		})
+	}
+}
+
+func testUseApplyOfDefaultCondition(t *testing.T, key string, get func(*Apply) bool) {
+	t.Helper()
 	const project = `
   - name: %s
     dir: infra/%s
     plan: {paths: ["*.tf"]}
 `
-	const notRequired = "    apply: {require_mergeable: false}\n"
+	notRequired := "    apply: {" + key + ": false}\n"
 	parse := func(t *testing.T, projects ...string) *Config {
 		t.Helper()
 		cfg, err := Parse([]byte("version: 1\nprojects:" + strings.Join(projects, "")))
@@ -635,7 +649,7 @@ func TestConfig_UseApplyOf_requireMergeable(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			tt.checkedOut.UseApplyOf(tt.trusted)
-			assert.Equal(t, tt.expect, tt.checkedOut.Projects[0].Apply.GetRequireMergeable())
+			assert.Equal(t, tt.expect, get(tt.checkedOut.Projects[0].Apply))
 		})
 	}
 }

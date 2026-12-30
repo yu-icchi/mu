@@ -22,9 +22,10 @@ type outputApply struct {
 }
 
 func (a *App) tfApply(
-	ctx context.Context, prNum int, sha string,
+	ctx context.Context, pr *github.PullRequest,
 	projectCfg *config.Project, artifact *github.Artifact, reviews github.Reviews,
 ) (out *outputApply, err error) {
+	prNum, sha := pr.Number, pr.HeadSHA
 	// This comes before everything that sets the status of the project: an earlier mu apply may have
 	// applied the plan, and that still counts.
 	if artifact == nil {
@@ -82,7 +83,11 @@ func (a *App) tfApply(
 	defer a.removeFile(planFilePath)
 	defer a.removeFile(extractedPath)
 	defer a.removeFile(extractedPath + encryption.Ext)
+	defer a.removeFile(extractedPath + planInfoExt)
 	if err := a.archiver.Decompress(projectCfg.Dir, planFilePath); err != nil {
+		return nil, err
+	}
+	if err := a.checkPlanOfBase(ctx, pr, projectCfg, extractedPath+planInfoExt); err != nil {
 		return nil, err
 	}
 	if err := a.decryptPlanFile(ctx, prNum, projectCfg, extractedPath); err != nil {

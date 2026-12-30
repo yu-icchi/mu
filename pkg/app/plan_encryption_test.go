@@ -47,7 +47,7 @@ func newTestEncryptionProject(dir string) *config.Project {
 		Workspace: "default",
 		Terraform: &config.Terraform{Version: "1.9.1"},
 		Plan:      &config.Plan{Paths: []string{"*.tf*"}},
-		Apply:     &config.Apply{},
+		Apply:     &config.Apply{RequireUndiverged: new(false)},
 	}
 }
 
@@ -230,7 +230,8 @@ func TestApp_tfApply_encryption(t *testing.T) {
 			}
 
 			artifact := &github.Artifact{ID: 1, Name: "mu_test_default_1"}
-			out, err := app.tfApply(ctx, 1, "test-sha", newTestEncryptionProject(dir), artifact, github.Reviews{})
+			pr := &github.PullRequest{Number: 1, HeadSHA: "test-sha"}
+			out, err := app.tfApply(ctx, pr, newTestEncryptionProject(dir), artifact, github.Reviews{})
 			if tt.expectErr != nil {
 				require.ErrorIs(t, err, tt.expectErr)
 			} else {

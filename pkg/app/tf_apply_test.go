@@ -51,6 +51,8 @@ func TestApp_tfApply(t *testing.T) {
 		},
 		Apply: &config.Apply{
 			RequireApprovals: 0,
+			// TestApp_checkPlanOfBase tests this condition.
+			RequireUndiverged: new(false),
 		},
 	}
 	projectRequiringApprovals := *project
@@ -984,7 +986,8 @@ func TestApp_tfApply(t *testing.T) {
 			cfg := *tt.args.cfg
 			cfg.Dir = dir
 			tt.prepare(tt.args.ctx, mock, t, dir)
-			out, err := app.tfApply(tt.args.ctx, tt.args.prNum, tt.args.sha, &cfg, tt.args.artifact, tt.args.reviews)
+			pr := &github.PullRequest{Number: tt.args.prNum, HeadSHA: tt.args.sha}
+			out, err := app.tfApply(tt.args.ctx, pr, &cfg, tt.args.artifact, tt.args.reviews)
 
 			// Whatever the outcome, neither the downloaded archive nor the extracted plan file may remain.
 			entries, readErr := os.ReadDir(dir)

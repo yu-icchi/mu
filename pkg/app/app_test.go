@@ -67,7 +67,7 @@ func newTestAppAndMock(ctrl *gomock.Controller) (*App, *mock) {
 type prepare func(ctx context.Context, m *mock, t *testing.T)
 
 func newTestPullRequest(mergeableState string, labels ...string) *github.PullRequest {
-	pr := &github.PullRequest{Number: 1, DefaultBranch: "main", MergeableState: mergeableState}
+	pr := &github.PullRequest{Number: 1, DefaultBranch: "main", BaseBranch: "release", MergeableState: mergeableState}
 	for _, label := range labels {
 		pr.Labels = append(pr.Labels, &github.Label{Name: label})
 	}

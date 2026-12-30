@@ -26,7 +26,7 @@ mu plans your Terraform changes when a pull request is opened, posts the plan as
 
 - **Auto plan**: runs `terraform plan` for the projects whose files changed, each time the pull request is opened or updated.
 - **Comment commands**: `mu plan`, `mu apply`, `mu unlock`, `mu import`, `mu state rm` and `mu help` from pull request comments, by people with write access to the repository.
-- **Apply what was reviewed**: the plan file is saved as an Actions artifact, and `mu apply` applies that file instead of planning again. It applies only plans of the latest commit of the pull request.
+- **Apply what was reviewed**: the plan file is saved as an Actions artifact, and `mu apply` applies that file instead of planning again. It applies only plans of the latest commit of the pull request, and none that the base branch has made outdated.
 - **Project locks**: while a pull request holds a project, other pull requests cannot plan or apply it.
 - **Readable results**: plan and apply results are posted as comments with a colored diff. Outdated result comments are minimized, and long output is split across several comments.
 - **Commit statuses** per project and command, and the full Terraform log in the job summary.
@@ -192,6 +192,7 @@ projects:
 | `projects[].plan.auto` | | `false` | Plan automatically when matching files change in a pull request. |
 | `projects[].apply.require_approvals` | | `0` | Number of approving reviews required before `mu apply` runs for this project. Only the latest review of each reviewer with write access to the repository counts, and only if it approves the latest commit of the pull request. Read from the default branch, see [Apply conditions](#apply-conditions). |
 | `projects[].apply.require_mergeable` | | `true` | Whether `mu apply` runs for this project only when GitHub allows merging the pull request. A pull request with conflicts is never applied. Read from the default branch, see [Apply conditions](#apply-conditions). |
+| `projects[].apply.require_undiverged` | | `true` | Whether `mu apply` refuses a plan of this project if the base branch changed the project after the plan. Read from the default branch, see [Apply conditions](#apply-conditions). |
 | `projects[].lock_label_color` | | random | Color of the project's lock label, as a hex code without `#`, e.g. `d93f0b`. |
 
 When `backend_config` or `backend_config_path` is set, `terraform init` also runs with `-reconfigure`.
@@ -214,12 +215,18 @@ Patterns are matched against the files changed in the pull request. Later patter
 
 ### Apply conditions
 
-`mu apply` takes the settings under `apply`, `require_approvals` and `require_mergeable`, from the configuration file on the default branch of the repository. Otherwise a pull request could lower the number of approvals that it needs itself. A change of these settings takes effect once it is merged into the default branch, also for pull requests into other branches. All other settings come from the configuration file of the pull request.
+`mu apply` takes the settings under `apply`, such as `require_approvals`, from the configuration file on the default branch of the repository. Otherwise a pull request could lower the number of approvals that it needs itself. A change of these settings takes effect once it is merged into the default branch, also for pull requests into other branches. All other settings come from the configuration file of the pull request.
 
 - The configuration file must exist on the default branch, at the path in `config_path`. Until it is merged there, `mu apply` applies nothing.
-- A project is found on the default branch by its `name`, `dir` and `workspace` together. If the pull request adds a project or changes one of these, the project needs as many approvals as the strictest project on the default branch, or its own `require_approvals` if that is higher. In the same way, it needs a mergeable pull request if any project on the default branch or its own `require_mergeable` asks for that.
+- A project is found on the default branch by its `name`, `dir` and `workspace` together. If the pull request adds a project or changes one of these, the project needs as many approvals as the strictest project on the default branch, or its own `require_approvals` if that is higher. In the same way, it needs a mergeable pull request if any project on the default branch or its own `require_mergeable` asks for that. The same goes for `require_undiverged`.
 
 With `require_mergeable`, `mu apply` runs only when the merge state that GitHub reports is `clean`, `unstable` or `has_hooks`. If it is `blocked`, mu looks for the reasons. It goes on when the only one is that a required `mu/apply` status has not succeeded, since only `mu apply` can change that (see [Merge only after the apply](#merge-only-after-the-apply)). Otherwise it comments the reasons, such as missing reviews or checks, and applies nothing.
+
+With `require_undiverged`, `mu apply` does not apply a plan that was made before the base branch changed the project, for example because another pull request was merged. What would be applied is then not what will be merged. mu comments the changed files and asks you to run `mu plan` again.
+
+- Only files that match `plan.paths` count, so most merges into the base branch do not matter. If a project uses files outside its `dir`, such as shared modules, add them to `plan.paths`, e.g. `../modules/**`. Changes of the configuration file itself do not count.
+- mu saves the commit of the base branch together with the plan. If the workflow checks out the head of the pull request instead of `refs/pull/<number>/merge`, plans do not have the later changes of the base branch at all. In that case, merge the base branch into the pull request, or rebase it.
+- This needs `git` when the project is planned. Without it, mu logs a warning, and `mu apply` applies the plan without the check.
 
 ### Environment variables
 
@@ -313,7 +320,7 @@ mu apply -p production
 mu apply -w staging
 ```
 
-For each target project, mu checks whether the pull request can be merged and has the required approvals (see [Apply conditions](#apply-conditions)), downloads the saved plan file and runs `terraform apply` with it. Only plans of the latest commit of the pull request are applied. If there is none, for example because new commits were pushed after the plan or because it was already applied, mu asks you to run `mu plan`. If only some of the projects have one, mu applies those and comments which projects it skipped.
+For each target project, mu checks whether the pull request can be merged and has the required approvals (see [Apply conditions](#apply-conditions)), downloads the saved plan file and runs `terraform apply` with it. Only plans of the latest commit of the pull request are applied. If there is none, for example because new commits were pushed after the plan or because it was already applied, mu asks you to run `mu plan`. By default, a plan is not applied either if the base branch has changed the project since. If only some of the projects have a plan, mu applies those and comments which projects it skipped.
 
 Projects are applied one by one, and mu stops at the first failure. The plan files of the projects that were applied are deleted. Those of the others are kept, so `mu apply` can go on with them once the problem is solved. If Terraform reports that a saved plan is stale, because the failed apply already changed something, run `mu plan` again.
 
@@ -473,7 +480,7 @@ The run log shows `plan file encryption: enabled` when mu picked up the key.
 
 How it works:
 
-- After `terraform plan`, mu encrypts the plan file into `<project>_<workspace>_<number>.tfplan.age`, deletes the plain plan file, and uploads only the encrypted one. The artifact name is the same as without encryption.
+- After `terraform plan`, mu encrypts the plan file into `<project>_<workspace>_<number>.tfplan.age`, deletes the plain plan file, and uploads only the encrypted one. The artifact name is the same as without encryption. The artifact also has a file `<project>_<workspace>_<number>.tfplan.json`, which is not encrypted. It has nothing but the commit of the base branch that was planned.
 - `mu apply` decrypts the downloaded file, applies it, and then deletes both the encrypted and the decrypted file.
 - The encryption is authenticated. A plan file encrypted with another key, or changed after `mu plan`, is not applied. While the key is set, `mu apply` also refuses plan files that are not encrypted, so the plan that is applied is always one that mu encrypted with this key.
 - mu removes `MU_PLAN_ENCRYPTION_KEY` from its environment when it starts, so Terraform, providers and the pull request's code do not inherit it. For the same reason, the [configuration file](#environment-variables) cannot reference it.
@@ -548,6 +555,7 @@ Limits:
 | `The operation was canceled because #N is currently in progress` | Another mu command is running on this pull request. If none is running, delete the `mu_in_progress_<number>` label or comment `mu unlock`. |
 | `Nothing was planned, because the code that is checked out (...) is not that of the latest commit` | New commits were pushed after the `mu plan` comment. Run `mu plan` again. If it happens every time, the workflow checks out something else than `refs/pull/<number>/merge` for comments, or commits on top of it (see [Workflow](#workflow)). |
 | `There is no saved plan of the latest commit` | New commits were pushed after the plan, the plan failed, or it was already applied, removed by `mu unlock` or `mu import`, or has expired. Plans saved by mu v0.0.12 or earlier are not found either. Run `mu plan`. |
+| `The saved plan of the ... project was not applied, because ...` | The base branch changed the project after the plan, so the plan is outdated (see [Apply conditions](#apply-conditions)). Do what the comment asks for: run `mu plan` again, or bring the changes of the base branch into the pull request. If the comment says that the plan `does not tell which commit` it was made with, an earlier version of mu made it, so run `mu plan` once. To apply such plans anyway, set `require_undiverged: false`. |
 | `The plan file for the ... project is encrypted, but MU_PLAN_ENCRYPTION_KEY is not set` | The plan was made with [encryption](#encrypting-plan-files), but the run that applies it has no key, for example because the secret is not passed to this workflow or the key was removed. Pass the key, or run `mu plan` again. |
 | `The plan file for the ... project is not encrypted, but MU_PLAN_ENCRYPTION_KEY is set` | The plan was made before the key was set. Run `mu plan` again. |
 | `Could not decrypt the plan file for the ... project` | The plan was encrypted with another key, for example before the key was changed, or the artifact was changed after `mu plan`. Run `mu plan` again. |

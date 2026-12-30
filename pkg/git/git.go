@@ -54,6 +54,23 @@ func parseCommit(out string) (*Commit, error) {
 	return commit, nil
 }
 
+// BaseOf returns the commit of the base branch that the commit merges with head, the latest commit of
+// a pull request. It returns head if that is the commit itself, so that nothing is merged, and "" if
+// the commit does not have the code of head.
+func (c *Commit) BaseOf(head string) string {
+	if c.SHA == head {
+		return head
+	}
+	if c.HasCodeOf(head) {
+		for _, parent := range c.Parents {
+			if parent != head {
+				return parent
+			}
+		}
+	}
+	return ""
+}
+
 // HasCodeOf reports whether the commit has the code of head, the latest commit of a pull request:
 // it is head, or it merges head with the base branch like refs/pull/<number>/merge does.
 func (c *Commit) HasCodeOf(head string) bool {
