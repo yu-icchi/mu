@@ -13,12 +13,12 @@ func TestUploadArtifact(t *testing.T) {
 	artifacts := []*Artifact{
 		{
 			Name:      "test-01",
-			Path:      "test-01.tfplan",
+			Paths:     []string{"dir/test-01.tfplan", "dir/test-01.tfplan.json"},
 			Overwrite: true,
 		},
 		{
 			Name:      "test-02",
-			Path:      "test-02.tfplan",
+			Paths:     []string{"test-02.tfplan"},
 			Overwrite: true,
 		},
 	}
@@ -37,7 +37,9 @@ func TestUploadArtifact(t *testing.T) {
       uses: actions/upload-artifact@v4
       with:
         name: test-01
-        path: test-01.tfplan
+        path: |-
+          dir/test-01.tfplan
+          dir/test-01.tfplan.json
         overwrite: true
     - name: test-02
       uses: actions/upload-artifact@v4
@@ -57,7 +59,9 @@ func TestUploadArtifact(t *testing.T) {
       uses: actions/upload-artifact@v4
       with:
         name: test-01
-        path: test-01.tfplan
+        path: |-
+          dir/test-01.tfplan
+          dir/test-01.tfplan.json
         overwrite: true
         retention-days: 7
     - name: test-02

@@ -1387,6 +1387,7 @@ func TestGithub_GetPullRequest(t *testing.T) {
 				Title:          "title",
 				CreatedAt:      time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC),
 				HeadSHA:        "sha",
+				BaseBranch:     "release/1.0",
 				DefaultBranch:  "main",
 				MergeableState: "unstable",
 				Labels: []*Label{
@@ -1440,6 +1441,82 @@ func TestGithub_GetPullRequest(t *testing.T) {
 			pr, err := gh.GetPullRequest(ctx, tt.args.number)
 			require.ErrorIs(t, err, tt.expectErr)
 			require.Equal(t, tt.expect, pr)
+		})
+	}
+}
+
+func TestGithub_ListBranchChanges(t *testing.T) {
+	t.Parallel()
+	files := func(n int) []*githubv3.CommitFile {
+		files := make([]*githubv3.CommitFile, n)
+		for i := range files {
+			files[i] = &githubv3.CommitFile{Filename: new("main.tf"), Status: new("modified")}
+		}
+		return files
+	}
+	tests := []struct {
+		name       string
+		comparison *githubv3.CommitsComparison
+		err        error
+		expect     *BranchChanges
+		expectErr  error
+	}{
+		{
+			name: "the branch has new commits",
+			comparison: &githubv3.CommitsComparison{Status: new("ahead"), Files: []*githubv3.CommitFile{
+				{Filename: new("a.tf"), Status: new("modified")},
+				{Filename: new("new.tf"), PreviousFilename: new("old.tf"), Status: new("renamed")},
+			}},
+			expect: &BranchChanges{HasCommit: true, Files: []string{"a.tf", "new.tf", "old.tf"}, IsComplete: true},
+		},
+		{
+			name:       "the commit is the latest one",
+			comparison: &githubv3.CommitsComparison{Status: new("identical")},
+			expect:     &BranchChanges{HasCommit: true, Files: []string{}, IsComplete: true},
+		},
+		{
+			name:       "the branch was reset to an earlier commit",
+			comparison: &githubv3.CommitsComparison{Status: new("behind")},
+			expect:     &BranchChanges{Files: []string{}, IsComplete: true},
+		},
+		{
+			name:       "the head of a pull request",
+			comparison: &githubv3.CommitsComparison{Status: new("diverged"), Files: files(1)},
+			expect:     &BranchChanges{Files: []string{"main.tf"}, IsComplete: true},
+		},
+		{
+			name:      "the commit does not exist",
+			err:       &githubv3.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}},
+			expectErr: ErrNotFound,
+		},
+		{name: "failure", err: assert.AnError, expectErr: assert.AnError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newMock(gomock.NewController(t))
+			ctx := context.Background()
+			m.repositories.EXPECT().CompareCommits(ctx, "test-owner", "test-repo", "test-sha", "refs/heads/release/1.0", gomock.Any()).
+				Return(tt.comparison, nil, tt.err)
+
+			changes, err := newTestGithub(m).ListBranchChanges(ctx, "test-sha", "release/1.0")
+			require.ErrorIs(t, err, tt.expectErr)
+			assert.Equal(t, tt.expect, changes)
+		})
+	}
+
+	// GitHub lists 300 files at most, without telling that there are more.
+	for n, expect := range map[int]bool{299: true, 300: false} {
+		t.Run(fmt.Sprintf("%d files", n), func(t *testing.T) {
+			t.Parallel()
+			m := newMock(gomock.NewController(t))
+			m.repositories.EXPECT().CompareCommits(gomock.Any(), "test-owner", "test-repo", "test-sha", "refs/heads/main", gomock.Any()).
+				Return(&githubv3.CommitsComparison{Status: new("ahead"), Files: files(n)}, nil, nil)
+
+			changes, err := newTestGithub(m).ListBranchChanges(context.Background(), "test-sha", "main")
+			require.NoError(t, err)
+			assert.Len(t, changes.Files, n)
+			assert.Equal(t, expect, changes.IsComplete)
 		})
 	}
 }

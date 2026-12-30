@@ -272,6 +272,21 @@ func (mr *MockGithubMockRecorder) HideIssueComment(ctx, nodeID any) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "HideIssueComment", reflect.TypeOf((*MockGithub)(nil).HideIssueComment), ctx, nodeID)
 }
 
+// ListBranchChanges mocks base method.
+func (m *MockGithub) ListBranchChanges(ctx context.Context, commit, branch string) (*github.BranchChanges, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListBranchChanges", ctx, commit, branch)
+	ret0, _ := ret[0].(*github.BranchChanges)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListBranchChanges indicates an expected call of ListBranchChanges.
+func (mr *MockGithubMockRecorder) ListBranchChanges(ctx, commit, branch any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListBranchChanges", reflect.TypeOf((*MockGithub)(nil).ListBranchChanges), ctx, commit, branch)
+}
+
 // ListFiles mocks base method.
 func (m *MockGithub) ListFiles(ctx context.Context, number int) ([]string, error) {
 	m.ctrl.T.Helper()

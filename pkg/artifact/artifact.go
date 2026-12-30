@@ -3,6 +3,7 @@ package artifact
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -28,8 +29,10 @@ type UploadArtifactParams struct {
 }
 
 type Artifact struct {
-	Name      string
-	Path      string
+	Name string
+	// Paths are the files in the artifact. They have to be in the same directory: actions/upload-artifact
+	// keeps the paths below the closest directory that they have in common.
+	Paths     []string
 	Overwrite bool
 }
 
@@ -46,7 +49,7 @@ func UploadArtifacts(params *UploadArtifactParams) error {
 			Uses: uses + params.Version,
 			With: &uploadArtifactWithOptions{
 				Name:          artifact.Name,
-				Path:          artifact.Path,
+				Path:          strings.Join(artifact.Paths, "\n"),
 				Overwrite:     artifact.Overwrite,
 				RetentionDays: params.RetentionDays,
 			},

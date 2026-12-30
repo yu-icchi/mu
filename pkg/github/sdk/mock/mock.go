@@ -305,6 +305,22 @@ func (m *MockRepositories) EXPECT() *MockRepositoriesMockRecorder {
 	return m.recorder
 }
 
+// CompareCommits mocks base method.
+func (m *MockRepositories) CompareCommits(ctx context.Context, owner, repo, base, head string, opts *github.ListOptions) (*github.CommitsComparison, *github.Response, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CompareCommits", ctx, owner, repo, base, head, opts)
+	ret0, _ := ret[0].(*github.CommitsComparison)
+	ret1, _ := ret[1].(*github.Response)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// CompareCommits indicates an expected call of CompareCommits.
+func (mr *MockRepositoriesMockRecorder) CompareCommits(ctx, owner, repo, base, head, opts any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CompareCommits", reflect.TypeOf((*MockRepositories)(nil).CompareCommits), ctx, owner, repo, base, head, opts)
+}
+
 // CreateStatus mocks base method.
 func (m *MockRepositories) CreateStatus(ctx context.Context, owner, repo, ref string, status github.RepoStatus) (*github.RepoStatus, *github.Response, error) {
 	m.ctrl.T.Helper()
