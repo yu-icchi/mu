@@ -1,5 +1,7 @@
 # mu
 
+English | [日本語](docs/README.ja.md)
+
 Terraform pull request automation that runs entirely on GitHub Actions.
 
 mu plans your Terraform changes when a pull request is opened, posts the plan as a comment, and applies exactly that plan when someone comments `mu apply`. There is no server to host: state about plans and locks lives in GitHub itself (Actions artifacts, labels, comments and commit statuses).

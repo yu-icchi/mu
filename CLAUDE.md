@@ -20,7 +20,7 @@ Terraform pull request automation that runs as a composite GitHub Action (`actio
 
 ## Conventions
 
-- Write code, comments, commits, pull requests and the README in English.
+- Write code, comments, commits, pull requests and the README in English. `docs/README.ja.md` is its Japanese translation: change both in the same pull request.
 - Commit and pull request titles: `fix: …`, `feat: …`, `docs: …` or `chore: …`, then a capitalized imperative sentence. Pull requests are squash-merged.
 - Work on a branch. `main` accepts direct pushes, so nothing stops you from pushing there by mistake.
 - When behavior or a message changes, update the README in the same pull request, including the Troubleshooting table, which quotes messages.
