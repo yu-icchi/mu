@@ -34,6 +34,30 @@ func (c *Config) GetProject(name string) *Project {
 	return nil
 }
 
+// UseApplyOf replaces the apply conditions of the projects in c with those in trusted. c is the config
+// of a pull request and trusted the one of the default branch, so that a pull request cannot change
+// the conditions that it has to meet itself.
+//
+// A project is the same one in both only if its name, dir and workspace are. Otherwise a pull request
+// could rename a project, or point one without conditions at the dir of another. The conditions of a
+// project that trusted does not have are the strictest ones there, or its own if they are stricter.
+func (c *Config) UseApplyOf(trusted *Config) {
+	var strictest int
+	for _, project := range trusted.Projects {
+		strictest = max(strictest, project.Apply.GetRequireApprovals())
+	}
+	for _, project := range c.Projects {
+		if same := trusted.GetProject(project.Name); same != nil &&
+			same.Dir == project.Dir && same.InWorkspace(project.Workspace) {
+			project.Apply = same.Apply
+			continue
+		}
+		project.Apply = &Apply{
+			RequireApprovals: max(strictest, project.Apply.GetRequireApprovals()),
+		}
+	}
+}
+
 func (c *Config) Validate() error {
 	validate := validator.New()
 	err := validate.Struct(c)
@@ -268,18 +292,23 @@ func WithDefaultTerraformVersion(version string) Option {
 	}
 }
 
-// Load reads the config file at filePath. It returns an error for keys that do not exist, since
-// a mistyped key such as require_approval would otherwise turn off the setting unnoticed.
+// Load reads the config file at filePath. See Parse.
 func Load(filePath string, opts ...Option) (*Config, error) {
-	o := &options{}
-	for i := range opts {
-		opts[i](o)
-	}
 	file, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, err
 	}
-	expanded := os.ExpandEnv(string(file))
+	return Parse(file, opts...)
+}
+
+// Parse parses the content of a config file. It returns an error for keys that do not exist, since
+// a mistyped key such as require_approval would otherwise turn off the setting unnoticed.
+func Parse(data []byte, opts ...Option) (*Config, error) {
+	o := &options{}
+	for i := range opts {
+		opts[i](o)
+	}
+	expanded := os.ExpandEnv(string(data))
 	cfg := &Config{
 		defaultTerraformVersion: o.defaultTerraformVersion,
 	}

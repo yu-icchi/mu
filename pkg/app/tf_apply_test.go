@@ -819,7 +819,8 @@ func TestApp_tfApply(t *testing.T) {
 			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
 				m.github.EXPECT().CreateIssueComment(ctx, 1,
 					":x: At least 2 approvals are required before running `mu apply`. "+
-						"Only approvals of the latest commit (test-sha) by people with write access to the repository count.").Return(nil)
+						"Only approvals of the latest commit (test-sha) by people with write access to the repository count. "+
+						"The number comes from the configuration file on the default branch.").Return(nil)
 				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
 					Sha:       "test-sha",
 					Status:    github.FailureStatus,

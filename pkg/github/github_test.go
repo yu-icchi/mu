@@ -1366,6 +1366,10 @@ func TestGithub_GetPullRequest(t *testing.T) {
 					Head: &githubv3.PullRequestBranch{
 						SHA: new("sha"),
 					},
+					Base: &githubv3.PullRequestBranch{
+						Ref:  new("release/1.0"),
+						Repo: &githubv3.Repository{DefaultBranch: new("main")},
+					},
 					MergeableState: new("unstable"),
 					Labels: []*githubv3.Label{
 						{
@@ -1383,6 +1387,7 @@ func TestGithub_GetPullRequest(t *testing.T) {
 				Title:          "title",
 				CreatedAt:      time.Date(2025, 2, 15, 12, 0, 0, 0, time.UTC),
 				HeadSHA:        "sha",
+				DefaultBranch:  "main",
 				MergeableState: "unstable",
 				Labels: []*Label{
 					{
@@ -1435,6 +1440,53 @@ func TestGithub_GetPullRequest(t *testing.T) {
 			pr, err := gh.GetPullRequest(ctx, tt.args.number)
 			require.ErrorIs(t, err, tt.expectErr)
 			require.Equal(t, tt.expect, pr)
+		})
+	}
+}
+
+func TestGithub_GetFile(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		file *githubv3.RepositoryContent
+		// dir is what GitHub returns instead of file for a directory.
+		dir       []*githubv3.RepositoryContent
+		err       error
+		expect    string
+		expectErr error
+	}{
+		{
+			name:   "success",
+			file:   &githubv3.RepositoryContent{Encoding: new("base64"), Content: new("dmVyc2lvbjogMQo=\n")},
+			expect: "version: 1\n",
+		},
+		{
+			name:      "not found",
+			err:       &githubv3.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}},
+			expectErr: ErrNotFound,
+		},
+		{
+			name:      "a directory",
+			dir:       []*githubv3.RepositoryContent{{Name: new("mu.yaml")}},
+			expectErr: errNotFile,
+		},
+		{
+			name:      "failure",
+			err:       assert.AnError,
+			expectErr: assert.AnError,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newMock(gomock.NewController(t))
+			ctx := context.Background()
+			m.repositories.EXPECT().GetContents(ctx, "test-owner", "test-repo", ".github/mu.yaml",
+				&githubv3.RepositoryContentGetOptions{Ref: "refs/heads/release/1.0"}).Return(tt.file, tt.dir, nil, tt.err)
+
+			content, err := newTestGithub(m).GetFile(ctx, ".github/mu.yaml", "release/1.0")
+			require.ErrorIs(t, err, tt.expectErr)
+			assert.Equal(t, tt.expect, string(content))
 		})
 	}
 }

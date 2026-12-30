@@ -198,6 +198,21 @@ func (mr *MockGithubMockRecorder) FindPullRequestByLabel(ctx, label any) *gomock
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindPullRequestByLabel", reflect.TypeOf((*MockGithub)(nil).FindPullRequestByLabel), ctx, label)
 }
 
+// GetFile mocks base method.
+func (m *MockGithub) GetFile(ctx context.Context, path, branch string) ([]byte, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetFile", ctx, path, branch)
+	ret0, _ := ret[0].([]byte)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetFile indicates an expected call of GetFile.
+func (mr *MockGithubMockRecorder) GetFile(ctx, path, branch any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetFile", reflect.TypeOf((*MockGithub)(nil).GetFile), ctx, path, branch)
+}
+
 // GetLabel mocks base method.
 func (m *MockGithub) GetLabel(ctx context.Context, label string) (*github.Label, error) {
 	m.ctrl.T.Helper()

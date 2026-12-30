@@ -66,7 +66,7 @@ func newTestAppAndMock(ctrl *gomock.Controller) (*App, *mock) {
 type prepare func(ctx context.Context, m *mock, t *testing.T)
 
 func newTestPullRequest(mergeableState string, labels ...string) *github.PullRequest {
-	pr := &github.PullRequest{Number: 1, MergeableState: mergeableState}
+	pr := &github.PullRequest{Number: 1, DefaultBranch: "main", MergeableState: mergeableState}
 	for _, label := range labels {
 		pr.Labels = append(pr.Labels, &github.Label{Name: label})
 	}
@@ -276,8 +276,7 @@ func newTestRepo(t *testing.T, head string) string {
 
 func TestApp_executeIssueCommentEvent_checkedOutCommit(t *testing.T) {
 	t.Parallel()
-	configPath := filepath.Join(t.TempDir(), "mu.yaml")
-	require.NoError(t, os.WriteFile(configPath, []byte("version: 1\nprojects: []\n"), 0o600))
+	const configYAML = "version: 1\nprojects: []\n"
 	latest, previous := testCommits[1], testCommits[0]
 	tests := []struct {
 		name    string
@@ -296,12 +295,16 @@ func TestApp_executeIssueCommentEvent_checkedOutCommit(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			app, m := newTestAppAndMock(gomock.NewController(t))
-			app.configPath = configPath
 			app.allowCommands = []string{"plan", "apply"}
 			app.repoDir = newTestRepo(t, tt.checkedOut)
+			app.configPath = filepath.Join(app.repoDir, "mu.yaml")
+			require.NoError(t, os.WriteFile(app.configPath, []byte(configYAML), 0o600))
 			ctx := context.Background()
 			pr := newTestPullRequest("clean")
 			pr.HeadSHA = latest
+			if tt.command == "mu apply" {
+				m.github.EXPECT().GetFile(ctx, "mu.yaml", "main").Return([]byte(configYAML), nil)
+			}
 			m.github.EXPECT().GetPullRequest(ctx, 1).Return(pr, nil)
 			if tt.outdated {
 				m.github.EXPECT().CreateIssueComment(ctx, 1, gomock.Cond(func(body string) bool {
@@ -323,6 +326,151 @@ func TestApp_executeIssueCommentEvent_checkedOutCommit(t *testing.T) {
 				return
 			}
 			require.ErrorIs(t, err, assert.AnError)
+		})
+	}
+}
+
+// The config file that is checked out is the one of the pull request, so the pull request could
+// otherwise lower the number of approvals that it needs.
+func TestApp_executeIssueCommentEvent_applyConditionsOfDefaultBranch(t *testing.T) {
+	t.Parallel()
+	const (
+		noApprovals = `version: 1
+projects:
+  - name: prod
+    dir: infra/prod
+    plan:
+      paths: ["*.tf"]
+`
+		twoApprovals = noApprovals + `    apply:
+      require_approvals: 2
+`
+		// It is prod under another name, without its required approvals.
+		renamed = `version: 1
+projects:
+  - name: production
+    dir: infra/prod
+    plan:
+      paths: ["*.tf"]
+`
+	)
+	tests := []struct {
+		name string
+		// checkedOut is the config file of the pull request, and trusted the one on the default branch.
+		checkedOut, trusted string
+		trustedErr          error
+		// comment is a part of the comment that explains why nothing is applied.
+		comment string
+		err     error
+	}{
+		{
+			name:       "the pull request removes the required approvals",
+			checkedOut: noApprovals,
+			trusted:    twoApprovals,
+			comment:    "At least 2 approvals are required",
+			err:        errApprovalsRequired,
+		},
+		{
+			name:       "the pull request renames the project",
+			checkedOut: renamed,
+			trusted:    twoApprovals,
+			comment:    "At least 2 approvals are required",
+			err:        errApprovalsRequired,
+		},
+		{
+			// It goes on to the plan file, which does not exist.
+			name:       "required approvals that the pull request adds do not count yet",
+			checkedOut: twoApprovals,
+			trusted:    noApprovals,
+			comment:    "There is no saved plan of the latest commit",
+			err:        errNotFoundPlanFile,
+		},
+		{
+			name:       "the default branch has no config file",
+			checkedOut: noApprovals,
+			trustedErr: github.ErrNotFound,
+			comment:    "`.github/mu.yaml` does not exist on the default branch (`main`)",
+			err:        errNoDefaultConfig,
+		},
+		{
+			name:       "the config file on the default branch is invalid",
+			checkedOut: noApprovals,
+			trusted:    twoApprovals + "      require_approval: 2\n",
+			err:        config.ErrInvalidConfig,
+		},
+		{
+			name:       "the config file on the default branch cannot be read",
+			checkedOut: noApprovals,
+			trustedErr: assert.AnError,
+			err:        assert.AnError,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			app, m := newTestAppAndMock(gomock.NewController(t))
+			app.allowCommands = []string{"apply"}
+			app.repoDir = t.TempDir()
+			app.configPath = filepath.Join(app.repoDir, ".github", "mu.yaml")
+			require.NoError(t, os.Mkdir(filepath.Dir(app.configPath), 0o700))
+			require.NoError(t, os.WriteFile(app.configPath, []byte(tt.checkedOut), 0o600))
+			ctx := context.Background()
+
+			m.github.EXPECT().GetPullRequest(ctx, 1).Return(newTestPullRequest("clean"), nil)
+			m.github.EXPECT().GetFile(ctx, ".github/mu.yaml", "main").Return([]byte(tt.trusted), tt.trustedErr)
+			// Terraform is not expected to run, and no plan to be downloaded.
+			m.github.EXPECT().CreateLabel(ctx, "mu_in_progress_1", gomock.Any(), "").Return(nil).AnyTimes()
+			m.github.EXPECT().AddPullRequestLabels(ctx, 1, []string{"mu_in_progress_1"}).Return(nil).AnyTimes()
+			m.github.EXPECT().DeleteLabel(ctx, "mu_in_progress_1").Return(nil).AnyTimes()
+			m.github.EXPECT().ListFiles(ctx, 1).Return([]string{"infra/prod/main.tf"}, nil).AnyTimes()
+			m.github.EXPECT().ListReviews(ctx, 1).Return(nil, nil).AnyTimes()
+			m.github.EXPECT().MultiGetArtifactsByNames(ctx, gomock.Any()).Return(github.Artifacts{}, nil).AnyTimes()
+			m.github.EXPECT().FindPullRequestByLabel(ctx, gomock.Any()).Return(&github.PullRequest{Number: 1}, nil).AnyTimes()
+			m.github.EXPECT().CreateCommitStatus(ctx, gomock.Any()).Return(nil).AnyTimes()
+			var comments []string
+			m.github.EXPECT().CreateIssueComment(ctx, 1, gomock.Any()).DoAndReturn(
+				func(_ context.Context, _ int, body string) error {
+					comments = append(comments, body)
+					return nil
+				}).AnyTimes()
+
+			err := app.executeIssueCommentEvent(ctx, &github.IssueCommentEvent{IssueCommentEvent: githubv3.IssueCommentEvent{
+				Action:  new(github.Created),
+				Issue:   &githubv3.Issue{Number: new(1)},
+				Comment: &githubv3.IssueComment{ID: new(int64(10)), Body: new("mu apply")},
+			}})
+			require.ErrorIs(t, err, tt.err)
+			if tt.comment == "" {
+				assert.Empty(t, comments)
+				return
+			}
+			require.Len(t, comments, 1)
+			assert.Contains(t, comments[0], tt.comment)
+		})
+	}
+}
+
+func TestApp_configPathInRepo(t *testing.T) {
+	t.Parallel()
+	repoDir := t.TempDir()
+	tests := []struct {
+		configPath string
+		expect     string
+		err        error
+	}{
+		{configPath: ".github/mu.yaml", expect: ".github/mu.yaml"},
+		{configPath: "./.github/../mu.yaml", expect: "mu.yaml"},
+		{configPath: filepath.Join(repoDir, ".github", "mu.yaml"), expect: ".github/mu.yaml"},
+		{configPath: "../mu.yaml", err: errConfigOutsideRepo},
+		{configPath: filepath.Join(filepath.Dir(repoDir), "mu.yaml"), err: errConfigOutsideRepo},
+	}
+	for _, tt := range tests {
+		t.Run(tt.configPath, func(t *testing.T) {
+			t.Parallel()
+			app := &App{configPath: tt.configPath, repoDir: repoDir}
+			path, err := app.configPathInRepo()
+			require.ErrorIs(t, err, tt.err)
+			assert.Equal(t, tt.expect, path)
 		})
 	}
 }

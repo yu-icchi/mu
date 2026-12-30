@@ -41,6 +41,7 @@ type Github interface {
 	ListFiles(ctx context.Context, number int) ([]string, error)
 	CreateCommitStatus(ctx context.Context, commitStatus *CommitStatus) error
 	GetPullRequest(ctx context.Context, number int) (*PullRequest, error)
+	GetFile(ctx context.Context, path, branch string) ([]byte, error)
 	MultiGetArtifactsByNames(ctx context.Context, names []string) (Artifacts, error)
 	DownloadArtifact(ctx context.Context, id int64, file io.Writer) error
 	DeleteArtifactsByNames(ctx context.Context, names []string) error
@@ -53,11 +54,14 @@ type Event interface {
 }
 
 type PullRequest struct {
-	ID             int64
-	Number         int
-	Title          string
-	CreatedAt      time.Time
-	HeadSHA        string
+	ID        int64
+	Number    int
+	Title     string
+	CreatedAt time.Time
+	HeadSHA   string
+	// DefaultBranch is the default branch of the repository that the pull request was opened in, which
+	// is not always the branch that it will be merged into. Only GetPullRequest sets it.
+	DefaultBranch  string
 	MergeableState string
 	Labels         []*Label
 }
@@ -589,6 +593,7 @@ func (g *github) GetPullRequest(ctx context.Context, number int) (*PullRequest, 
 		Title:          pr.GetTitle(),
 		CreatedAt:      pr.GetCreatedAt().Time,
 		HeadSHA:        pr.GetHead().GetSHA(),
+		DefaultBranch:  pr.GetBase().GetRepo().GetDefaultBranch(),
 		MergeableState: pr.GetMergeableState(),
 		Labels:         labels,
 	}
@@ -611,6 +616,30 @@ func (g *github) getPullRequest(ctx context.Context, number int) (*githubv3.Pull
 		backoff.WithBackOff(backoff.NewExponentialBackOff()),
 		backoff.WithMaxTries(5),
 	)
+}
+
+// GetFile returns the content of a file at the latest commit of branch. path is relative to the root
+// of the repository. The error is ErrNotFound when the branch does not have the file.
+func (g *github) GetFile(ctx context.Context, path, branch string) ([]byte, error) {
+	opts := &githubv3.RepositoryContentGetOptions{
+		// The full name, since GitHub would also take a short one for a tag.
+		Ref: "refs/heads/" + branch,
+	}
+	file, _, _, err := g.repositories.GetContents(ctx, g.owner, g.repo, path, opts)
+	if IsErrNotFound(err) {
+		return nil, fmt.Errorf("%s on the branch %s: %w", path, branch, ErrNotFound)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if file == nil {
+		return nil, fmt.Errorf("%s on the branch %s: %w", path, branch, errNotFile)
+	}
+	content, err := file.GetContent()
+	if err != nil {
+		return nil, fmt.Errorf("%s on the branch %s: %w", path, branch, err)
+	}
+	return []byte(content), nil
 }
 
 func (g *github) MultiGetArtifactsByNames(ctx context.Context, names []string) (Artifacts, error) {
