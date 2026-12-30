@@ -25,7 +25,7 @@ mu plans your Terraform changes when a pull request is opened, posts the plan as
 ## Features
 
 - **Auto plan**: runs `terraform plan` for the projects whose files changed, each time the pull request is opened or updated.
-- **Comment commands**: `mu plan`, `mu apply`, `mu unlock`, `mu import`, `mu state rm` and `mu help` from pull request comments.
+- **Comment commands**: `mu plan`, `mu apply`, `mu unlock`, `mu import`, `mu state rm` and `mu help` from pull request comments, by people with write access to the repository.
 - **Apply what was reviewed**: the plan file is saved as an Actions artifact, and `mu apply` applies that file instead of planning again. It applies only plans of the latest commit of the pull request.
 - **Project locks**: while a pull request holds a project, other pull requests cannot plan or apply it.
 - **Readable results**: plan and apply results are posted as comments with a colored diff. Outdated result comments are minimized, and long output is split across several comments.
@@ -243,6 +243,7 @@ mu <command> [flags] [-- terraform flags]
 ```
 
 - The comment must start with `mu <command>` and be a single line.
+- Only people with write access to the repository can run commands, except `mu help`. Anyone else gets a reply that the command was not run, and the job fails. Bots of GitHub Apps count as people without write access. To run commands from another tool, comment with the token of a user who has write access.
 - Flags for mu come first. Flags after `--` are passed to Terraform. Arguments are split like a shell command, so quote values that contain spaces.
 - `plan`, `apply` and `unlock` are enabled by default. Enable `import` and `state` with the [`allow_commands`](#inputs) input. `help` is always available.
 - mu reacts to the comment (👍 by default) when it picks up the command.
@@ -492,7 +493,7 @@ Limits:
 
 ## Security
 
-- **Who can run commands.** `issue_comment` workflows run with your repository's secrets and a write token, and mu runs Terraform on the pull request's code. Terraform can run arbitrary code during `plan` (providers, external data sources), so anyone who can trigger mu can use your credentials. In public repositories, limit comment commands to trusted users as the [workflow](#workflow) above does with `author_association`, and read pull requests from forks before commenting `mu plan` on them.
+- **Who can run commands.** `issue_comment` workflows run with your repository's secrets and a write token, and mu runs Terraform on the pull request's code. Terraform can run arbitrary code during `plan` (providers, external data sources), so anyone who can trigger mu can use your credentials. mu therefore runs comment commands only for people with write access. Keep the `author_association` condition of the [workflow](#workflow) above too, especially in public repositories: the steps before mu, such as those that set up credentials, run before mu can check the access. The condition alone is not enough, since members and collaborators may have read access only. Read pull requests from forks before commenting `mu plan` on them.
 - **Terraform output can contain secrets.** Plan and apply output goes to pull request comments, the job summary and the job log, which everyone with read access to the repository can see. Mark secrets as sensitive in Terraform, and [mask](#masking-sensitive-values) known values as a safety net.
 - **Plan files contain sensitive values.** Plan files can include secrets in plain text, and Actions artifacts can be downloaded by anyone with read access to the repository. Set `MU_PLAN_ENCRYPTION_KEY` to [encrypt them](#encrypting-plan-files). mu deletes a plan file when it is applied, when `mu unlock` runs and when the pull request is closed. Until then, the plan files of earlier commits are kept too, although `mu apply` does not use them. Other plan files expire after `plan_retention_days` (7 by default).
 - **Only plan files from your own repository are applied.** Workflow runs for pull requests from forks run the fork's workflow files and can upload artifacts into your repository under any name, including the name of another pull request's plan file. `mu apply` ignores artifacts uploaded by runs whose head repository is not your repository. If a private repository sends write tokens to workflows from forks, plan pull requests from forks with the `mu plan` comment before `mu apply`. People with write access can still upload artifacts from their branches; [encrypting plan files](#encrypting-plan-files) also rejects plan files that were not made with your key.
@@ -511,6 +512,7 @@ Limits:
 | Symptom | Cause and fix |
 |---|---|
 | Nothing happens after a comment | The comment must start with `mu <command>` and be a single line. A command not in `allow_commands` gets an "unknown command" reply. With the [workflow](#workflow) above, comments from users who are not owners, members or collaborators are ignored. |
+| `mu ... was not run, because ... does not have write access to this repository` | Only people with [write access](#commands) can run commands. Ask someone who has it to comment, or have the write, maintain or admin role granted. Bots of GitHub Apps cannot run commands. |
 | The job fails with `conflict: <state>` | Comment commands other than `mu unlock` run only when GitHub reports the pull request as mergeable (merge state `clean`, `unstable` or `has_hooks`). Resolve conflicts (`dirty`), update the branch (`behind`), mark a draft ready for review (`draft`), or satisfy required reviews and checks (`blocked`). `unknown` means GitHub is still computing the state, so retry a moment later. |
 | `This project is currently locked by PR: #N` | Another pull request holds the [project lock](#project-lock). Finish or close it, run `mu unlock` there, or delete the `mu_lock_<project>` label. |
 | `The operation was canceled because #N is currently in progress` | Another mu command is running on this pull request. If none is running, delete the `mu_in_progress_<number>` label or comment `mu unlock`. |

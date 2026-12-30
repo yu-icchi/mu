@@ -149,13 +149,19 @@ func (a *App) executeIssueCommentEvent(ctx context.Context, event *github.IssueC
 		return nil
 	}
 
+	prNum := event.Number()
+	// Everyone can comment on a pull request in a public repository. The usage is no secret.
+	if muCmd.Type() != command.HelpType {
+		if err := a.checkCommenter(ctx, prNum, comment.GetUser().GetLogin(), muCmd.Type()); err != nil {
+			return err
+		}
+	}
+
 	if a.emojiReaction != "" {
 		if err := a.github.CreateIssueCommentReaction(ctx, comment.GetID(), a.emojiReaction); err != nil {
 			return err
 		}
 	}
-
-	prNum := event.Number()
 
 	if muCmd.Type() != command.HelpType && !slices.Contains(a.allowCommands, string(muCmd.Type())) {
 		msg := a.unknownCommandMessage(string(muCmd.Type()), a.allowCommands)
@@ -206,6 +212,26 @@ func (a *App) executeIssueCommentEvent(ctx context.Context, event *github.IssueC
 	default:
 		return nil
 	}
+}
+
+// checkCommenter returns an error, and explains it in a comment, when login, who commented the command,
+// does not have write access to the repository. Terraform runs the code of the pull request with the
+// credentials of the job, during mu plan too. The workflow can filter comments only by the association
+// of the author, and members of the organization and collaborators may have read access only.
+func (a *App) checkCommenter(ctx context.Context, prNum int, login string, commandType command.Type) error {
+	canPush, err := a.github.CanPush(ctx, login)
+	if err != nil {
+		return fmt.Errorf("check the write access of %q: %w", login, err)
+	}
+	if canPush {
+		return nil
+	}
+	msg := fmt.Sprintf(":x: `mu %s` was not run, because `%s` does not have write access to this repository.",
+		commandType, login)
+	if err := a.github.CreateIssueComment(ctx, prNum, msg); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %q", errNoWriteAccess, login)
 }
 
 // checkCheckedOutCommit returns an error, and explains it in a comment, when the code that is

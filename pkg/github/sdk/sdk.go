@@ -34,6 +34,7 @@ type PullRequests interface {
 
 type Repositories interface {
 	CreateStatus(ctx context.Context, owner, repo, ref string, status githubv3.RepoStatus) (*githubv3.RepoStatus, *githubv3.Response, error)
+	GetPermissionLevel(ctx context.Context, owner, repo, user string) (*githubv3.RepositoryPermissionLevel, *githubv3.Response, error)
 	GetContents(ctx context.Context, owner, repo, path string, opts *githubv3.RepositoryContentGetOptions) (*githubv3.RepositoryContent, []*githubv3.RepositoryContent, *githubv3.Response, error)
 }
 

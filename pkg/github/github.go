@@ -42,6 +42,7 @@ type Github interface {
 	CreateCommitStatus(ctx context.Context, commitStatus *CommitStatus) error
 	GetPullRequest(ctx context.Context, number int) (*PullRequest, error)
 	GetFile(ctx context.Context, path, branch string) ([]byte, error)
+	CanPush(ctx context.Context, login string) (bool, error)
 	MultiGetArtifactsByNames(ctx context.Context, names []string) (Artifacts, error)
 	DownloadArtifact(ctx context.Context, id int64, file io.Writer) error
 	DeleteArtifactsByNames(ctx context.Context, names []string) error
@@ -640,6 +641,29 @@ func (g *github) GetFile(ctx context.Context, path, branch string) ([]byte, erro
 		return nil, fmt.Errorf("%s on the branch %s: %w", path, branch, err)
 	}
 	return []byte(content), nil
+}
+
+// CanPush reports whether the user login has write access to the repository. In a public repository,
+// everyone has read access. GitHub Apps are not users, so GitHub reports no access for their bots.
+func (g *github) CanPush(ctx context.Context, login string) (bool, error) {
+	if login == "" {
+		return false, nil
+	}
+	level, _, err := g.repositories.GetPermissionLevel(ctx, g.owner, g.repo, login)
+	if IsErrNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// GitHub maps every other role to one of these: maintain to write, triage to read, and a custom
+	// role to the one it is based on.
+	switch level.GetPermission() {
+	case "admin", "write":
+		return true, nil
+	default:
+		return false, nil
+	}
 }
 
 func (g *github) MultiGetArtifactsByNames(ctx context.Context, names []string) (Artifacts, error) {

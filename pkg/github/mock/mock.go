@@ -56,6 +56,21 @@ func (mr *MockGithubMockRecorder) AddPullRequestLabels(ctx, number, labels any) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddPullRequestLabels", reflect.TypeOf((*MockGithub)(nil).AddPullRequestLabels), ctx, number, labels)
 }
 
+// CanPush mocks base method.
+func (m *MockGithub) CanPush(ctx context.Context, login string) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CanPush", ctx, login)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CanPush indicates an expected call of CanPush.
+func (mr *MockGithubMockRecorder) CanPush(ctx, login any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CanPush", reflect.TypeOf((*MockGithub)(nil).CanPush), ctx, login)
+}
+
 // CreateCommitStatus mocks base method.
 func (m *MockGithub) CreateCommitStatus(ctx context.Context, commitStatus *github.CommitStatus) error {
 	m.ctrl.T.Helper()
