@@ -32,11 +32,18 @@ type (
 func (a *App) executeTerraformAutoPlan(
 	ctx context.Context, prNum int, sha string, cfg *config.Config,
 ) error {
-	projects, err := a.findAutoPlanProjects(ctx, prNum, cfg)
+	modifiedFiles, err := a.github.ListFiles(ctx, prNum)
 	if err != nil {
 		return err
 	}
+	projects := a.findAutoPlanProjects(cfg, modifiedFiles)
+	targets := a.findApplyTargets(cfg, modifiedFiles)
 	if len(projects) == 0 {
+		if err := a.updateApplyStatus(ctx, sha, targets, nil); err != nil {
+			// The token of a pull request from a fork is read-only, and there is nothing else to do for this
+			// one. mu plan sets the status later if a branch protection rule requires it.
+			a.logger.Warn("could not set the status "+applyStatusSource, log.Error(err))
+		}
 		return nil
 	}
 
@@ -56,14 +63,14 @@ func (a *App) executeTerraformAutoPlan(
 		}
 	}()
 
-	return a.planProjects(ctx, prNum, sha, projects, &command.Plan{})
+	return a.planProjects(ctx, prNum, sha, projects, targets, &command.Plan{})
 }
 
 // planProjects plans projects at the commit sha and uploads their plan files. The projects do not
 // depend on each other, so one that fails does not keep the others from being planned and
-// uploaded. The error has every failure.
+// uploaded. The error has every failure. targets are the projects that mu apply has to apply.
 func (a *App) planProjects(
-	ctx context.Context, prNum int, sha string, projects config.Projects, cmd *command.Plan,
+	ctx context.Context, prNum int, sha string, projects, targets config.Projects, cmd *command.Plan,
 ) error {
 	// This commit may have been planned before, for example with other variables. Delete those
 	// plans first: if this run fails or is cancelled, mu apply must not apply an outdated plan.
@@ -78,9 +85,14 @@ func (a *App) planProjects(
 
 	outputProjects := make(OutputProjects, 0, len(projects))
 	artifacts := make([]*artifact.Artifact, 0, len(projects))
+	applied := make(map[string]bool, len(projects))
 	var errs []error
 	for i, project := range projects {
 		out, err := a.tfPlan(ctx, prNum, sha, project, cmd)
+		applied[project.Name] = err == nil && out.empty
+		if err := a.updateNotAppliedStatus(ctx, sha, project.Name, applied[project.Name]); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", project.Name, err))
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", project.Name, err))
 			if ctx.Err() != nil {
@@ -99,6 +111,9 @@ func (a *App) planProjects(
 		if err := a.uploadPlans(outputProjects, artifacts); err != nil {
 			errs = append(errs, err)
 		}
+	}
+	if err := a.updateApplyStatus(ctx, sha, targets, applied); err != nil {
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }
@@ -143,12 +158,14 @@ func (a *App) outputProjects(projects OutputProjects) error {
 	return nil
 }
 
-func (a *App) findAutoPlanProjects(ctx context.Context, prNum int, cfg *config.Config) ([]*config.Project, error) {
-	modifiedFiles, err := a.github.ListFiles(ctx, prNum)
-	if err != nil {
-		return nil, err
-	}
-	projects := make([]*config.Project, 0, len(cfg.Projects))
+// findApplyTargets returns the projects that have to be applied before the pull request that changed
+// modifiedFiles is merged. They are those that mu apply applies without flags.
+func (a *App) findApplyTargets(cfg *config.Config, modifiedFiles []string) config.Projects {
+	return a.findProjectConfigs(cfg, "", "", modifiedFiles)
+}
+
+func (a *App) findAutoPlanProjects(cfg *config.Config, modifiedFiles []string) config.Projects {
+	projects := make(config.Projects, 0, len(cfg.Projects))
 	for _, project := range cfg.Projects {
 		if !project.Plan.Auto {
 			continue
@@ -157,7 +174,7 @@ func (a *App) findAutoPlanProjects(ctx context.Context, prNum int, cfg *config.C
 			projects = append(projects, project)
 		}
 	}
-	return projects, nil
+	return projects
 }
 
 func (a *App) executeTerraformPlan(
@@ -184,13 +201,14 @@ func (a *App) executeTerraformPlan(
 		return err
 	}
 
+	targets := a.findApplyTargets(cfg, modifiedFiles)
 	projects := a.findProjectConfigs(cfg, cmd.Project, cmd.Workspace, modifiedFiles)
 	if len(projects) == 0 {
 		const msg = "There is no project to run `mu plan` on."
 		if err := a.github.CreateIssueComment(ctx, prNum, msg); err != nil {
 			return err
 		}
-		return nil
+		return a.updateApplyStatus(ctx, sha, targets, nil)
 	}
 
 	projects = a.changedProjects(projects, modifiedFiles)
@@ -201,7 +219,7 @@ func (a *App) executeTerraformPlan(
 		}
 		return nil
 	}
-	return a.planProjects(ctx, prNum, sha, projects, cmd)
+	return a.planProjects(ctx, prNum, sha, projects, targets, cmd)
 }
 
 // changedProjects returns the projects that modifiedFiles change. A project named with -p is
@@ -242,8 +260,9 @@ func (a *App) findProjectConfigs(
 }
 
 func (a *App) executeTerraformApply(
-	ctx context.Context, prNum int, sha string, cfg *config.Config, cmd *command.Apply,
+	ctx context.Context, pr *github.PullRequest, cfg *config.Config, cmd *command.Apply,
 ) error {
+	prNum, sha := pr.Number, pr.HeadSHA
 	// Duplicate execution prevention
 	if err := a.createProgressLabel(ctx, prNum, sha); err != nil {
 		if github.IsErrAlreadyExists(err) {
@@ -320,26 +339,46 @@ func (a *App) executeTerraformApply(
 	}
 
 	applied := make(config.Projects, 0, len(planned))
+	isApplied := make(map[string]bool, len(planned))
 	outputProjects := make(OutputProjects, 0, len(planned))
-	var applyErr error
+	var (
+		applyErr    error
+		isMergeable bool
+	)
 	for _, project := range planned {
+		if project.Apply.GetRequireMergeable() && !isMergeable {
+			if err := a.checkMergeable(ctx, pr, cmd.Type()); err != nil {
+				applyErr = fmt.Errorf("%s: %w", project.Name, err)
+				break
+			}
+			isMergeable = true
+		}
 		artifactFile := artifacts.Get(a.genArtifactName(project.Name, project.Workspace, prNum, sha))
 		out, err := a.tfApply(ctx, prNum, sha, project, artifactFile, reviews)
 		if err != nil {
 			applyErr = fmt.Errorf("%s: %w", project.Name, err)
+			if !errors.Is(err, errNotFoundPlanFile) {
+				isApplied[project.Name] = false
+			}
 			break
 		}
+		isApplied[project.Name] = true
 		applied = append(applied, project)
 		outputProjects = append(outputProjects, a.genOutputProject(project, "apply", out.result))
 	}
-	if len(applied) == 0 {
+	if len(isApplied) == 0 {
 		return applyErr
+	}
+	statusErr := a.updateApplyStatus(ctx, sha, a.findApplyTargets(cfg, modifiedFiles), isApplied)
+	if len(applied) == 0 {
+		return errors.Join(applyErr, statusErr)
 	}
 
 	// Also when a later project failed: a plan can be applied only once, so mu apply can go on with
 	// the others only if the plans that were applied are gone.
 	return errors.Join(
 		applyErr,
+		statusErr,
 		a.outputProjects(outputProjects),
 		a.github.DeleteArtifacts(ctx, a.matchPlanArtifacts(applied, prNum)),
 	)
@@ -388,15 +427,14 @@ func (a *App) executeTerraformImport(
 		return errNotFoundPlanFile
 	}
 
-	if err := a.tfImport(ctx, prNum, project, cmd); err != nil {
-		return err
+	importErr := a.tfImport(ctx, prNum, project, cmd)
+	statusErr := a.stateChanged(ctx, sha, project, a.findApplyTargets(cfg, modifiedFiles), importErr)
+	if importErr != nil {
+		return errors.Join(importErr, statusErr)
 	}
 
 	// The Terraform state file may have changed, so the plan file will be deleted.
-	if err := a.github.DeleteArtifacts(ctx, a.matchPlanArtifacts(projects, prNum)); err != nil {
-		return err
-	}
-	return nil
+	return errors.Join(statusErr, a.github.DeleteArtifacts(ctx, a.matchPlanArtifacts(projects, prNum)))
 }
 
 func (a *App) executeTerraformStateRm(
@@ -432,10 +470,26 @@ func (a *App) executeTerraformStateRm(
 		return nil
 	}
 
-	if err := a.tfStateRm(ctx, prNum, projects[0], cmd); err != nil {
+	err = a.tfStateRm(ctx, prNum, projects[0], cmd)
+	if cmd.DryRun {
 		return err
 	}
-	return nil
+	return errors.Join(err, a.stateChanged(ctx, sha, projects[0], a.findApplyTargets(cfg, modifiedFiles), err))
+}
+
+// stateChanged resets the mu apply statuses after a command that changes the state of project, which
+// has to be planned again. err is the error of the command, which may have changed the state before it
+// failed, unless another pull request has locked the project.
+func (a *App) stateChanged(
+	ctx context.Context, sha string, project *config.Project, targets config.Projects, err error,
+) error {
+	if errors.Is(err, errAlreadyLocked) {
+		return nil
+	}
+	return errors.Join(
+		a.updateNotAppliedStatus(ctx, sha, project.Name, false),
+		a.updateApplyStatus(ctx, sha, targets, map[string]bool{project.Name: false}),
+	)
 }
 
 func (a *App) genTerraform(cfg *config.Project) terraform.Terraform {

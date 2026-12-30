@@ -768,32 +768,8 @@ func TestApp_tfApply(t *testing.T) {
 				reviews:  github.Reviews{},
 			},
 			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
-				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
-				src := "mu/apply: test"
-				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(&github.PullRequest{
-					ID:             1,
-					Number:         1,
-					Title:          "title",
-					CreatedAt:      time.Time{},
-					HeadSHA:        "",
-					MergeableState: "clean",
-					Labels:         nil,
-				}, nil)
-				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
-					Sha:       "test-sha",
-					Status:    github.PendingStatus,
-					TargetURL: actionURL,
-					Desc:      "in progress...",
-					Context:   src,
-				}).Return(nil)
+				// The status is kept: nothing was applied, and an earlier mu apply may have applied the plan.
 				m.github.EXPECT().CreateIssueComment(ctx, 1, gomock.Any()).Return(nil)
-				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
-					Sha:       "test-sha",
-					Status:    github.FailureStatus,
-					TargetURL: actionURL,
-					Desc:      "failed.",
-					Context:   src,
-				}).Return(nil)
 			},
 			expectErr: errNotFoundPlanFile,
 		},
@@ -864,14 +840,14 @@ func TestApp_tfApply(t *testing.T) {
 			expectErr: errApprovalsRequired,
 		},
 		{
-			// The approval check passes, so apply goes on to lock the project and look for the plan file.
+			// The approval check passes, so apply goes on to lock the project. The error ends it there.
 			name: "enough approvals",
 			args: args{
 				ctx:      context.Background(),
 				prNum:    1,
 				sha:      "test-sha",
 				cfg:      &projectRequiringApprovals,
-				artifact: nil,
+				artifact: &github.Artifact{ID: 1, Name: "mu_test"},
 				reviews: github.Reviews{
 					{UserLogin: "alice", State: "APPROVED", CanPush: true, CommitSHA: "test-sha"},
 					{UserLogin: "bob", State: "COMMENTED", CanPush: true, CommitSHA: "test-sha"},
@@ -879,30 +855,16 @@ func TestApp_tfApply(t *testing.T) {
 				},
 			},
 			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
-				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
-				src := "mu/apply: test"
-				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(&github.PullRequest{
-					ID:             1,
-					Number:         1,
-					MergeableState: "clean",
-				}, nil)
-				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
-					Sha:       "test-sha",
-					Status:    github.PendingStatus,
-					TargetURL: actionURL,
-					Desc:      "in progress...",
-					Context:   src,
-				}).Return(nil)
-				m.github.EXPECT().CreateIssueComment(ctx, 1, gomock.Any()).Return(nil)
+				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(nil, assert.AnError)
 				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
 					Sha:       "test-sha",
 					Status:    github.FailureStatus,
-					TargetURL: actionURL,
+					TargetURL: "https://github.com/test/mu/actions/runs/test-run-id",
 					Desc:      "failed.",
-					Context:   src,
+					Context:   "mu/apply: test",
 				}).Return(nil)
 			},
-			expectErr: errNotFoundPlanFile,
+			expectErr: assert.AnError,
 		},
 		{
 			name: "failed to github.CreateIssueComment",
@@ -915,32 +877,7 @@ func TestApp_tfApply(t *testing.T) {
 				reviews:  github.Reviews{},
 			},
 			prepare: func(ctx context.Context, m *mock, t *testing.T, dir string) {
-				actionURL := "https://github.com/test/mu/actions/runs/test-run-id"
-				src := "mu/apply: test"
-				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(&github.PullRequest{
-					ID:             1,
-					Number:         1,
-					Title:          "title",
-					CreatedAt:      time.Time{},
-					HeadSHA:        "",
-					MergeableState: "clean",
-					Labels:         nil,
-				}, nil)
-				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
-					Sha:       "test-sha",
-					Status:    github.PendingStatus,
-					TargetURL: actionURL,
-					Desc:      "in progress...",
-					Context:   src,
-				}).Return(nil)
 				m.github.EXPECT().CreateIssueComment(ctx, 1, gomock.Any()).Return(assert.AnError)
-				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
-					Sha:       "test-sha",
-					Status:    github.FailureStatus,
-					TargetURL: actionURL,
-					Desc:      "failed.",
-					Context:   src,
-				}).Return(nil)
 			},
 			expectErr: assert.AnError,
 		},
@@ -1125,14 +1062,14 @@ func TestApp_executeTerraformApply_targets(t *testing.T) {
 				m.github.EXPECT().CreateIssueComment(ctx, 1, "The specified project could not be found.").Return(nil)
 			} else {
 				m.github.EXPECT().MultiGetArtifactsByNames(ctx, tt.artifactNames).Return(github.Artifacts{}, nil)
-				// tfApply locks the project, finds no plan file, comments and sets the statuses.
-				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_"+tt.applied).Return(&github.PullRequest{Number: 1}, nil)
-				m.github.EXPECT().CreateCommitStatus(ctx, gomock.Any()).Return(nil).Times(2)
+				// tfApply finds no plan file and comments.
 				m.github.EXPECT().CreateIssueComment(ctx, 1, gomock.Any()).Return(nil)
 			}
 			m.github.EXPECT().DeleteLabel(ctx, "mu_in_progress_1").Return(nil)
 
-			err := app.executeTerraformApply(ctx, 1, "test-sha", cfg, tt.cmd)
+			pr := newTestPullRequest("clean")
+			pr.HeadSHA = "test-sha"
+			err := app.executeTerraformApply(ctx, pr, cfg, tt.cmd)
 			if tt.expectErr != nil {
 				require.ErrorIs(t, err, tt.expectErr)
 				return

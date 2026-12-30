@@ -43,6 +43,9 @@ type Output struct {
 	HasParseError      bool
 	Error              error
 	RawLog             string
+	// IsEmptyPlan is whether there is nothing to apply in a plan. HasNoChanges does not tell that: it is
+	// also set for a plan that only imports or moves resources, which has to be applied.
+	IsEmptyPlan bool
 }
 
 type ForceUnlockOutput struct {
@@ -278,7 +281,7 @@ func (t *terraform) Plan(ctx context.Context, params *PlanParams, opts ...Option
 	planOpts = append(planOpts, tfexec.Destroy(params.Destroy))
 
 	parser := tfcmt.NewPlanParser()
-	_, err := t.tf.Plan(ctx, planOpts...)
+	hasChanges, err := t.tf.Plan(ctx, planOpts...)
 	if err != nil {
 		if errBuf.Len() == 0 {
 			return nil, err
@@ -290,7 +293,9 @@ func (t *terraform) Plan(ctx context.Context, params *PlanParams, opts ...Option
 		return t.toOutput(ret, errBuf.String()), nil
 	}
 	ret := parser.Parse(outBuf.String())
-	return t.toOutput(ret, outBuf.String()), nil
+	out := t.toOutput(ret, outBuf.String())
+	out.IsEmptyPlan = !hasChanges
+	return out, nil
 }
 
 func (t *terraform) Apply(ctx context.Context, params *ApplyParams, opts ...Option) (*Output, error) {

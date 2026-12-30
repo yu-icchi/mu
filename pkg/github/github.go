@@ -40,7 +40,9 @@ type Github interface {
 	AddPullRequestLabels(ctx context.Context, number int, labels []string) error
 	ListFiles(ctx context.Context, number int) ([]string, error)
 	CreateCommitStatus(ctx context.Context, commitStatus *CommitStatus) error
+	SucceededStatuses(ctx context.Context, sha string) (map[string]bool, error)
 	GetPullRequest(ctx context.Context, number int) (*PullRequest, error)
+	MergeBlockers(ctx context.Context, number int, sha string, isOwn func(name string) bool) ([]string, error)
 	GetFile(ctx context.Context, path, branch string) ([]byte, error)
 	CanPush(ctx context.Context, login string) (bool, error)
 	MultiGetArtifactsByNames(ctx context.Context, names []string) (Artifacts, error)
@@ -76,6 +78,12 @@ func (p *PullRequest) IsMergeable() bool {
 	default:
 		return false
 	}
+}
+
+// HasConflicts reports whether the pull request has conflicts with its base branch. GitHub has no
+// merge commit of the latest commit then.
+func (p *PullRequest) HasConflicts() bool {
+	return p.MergeableState == "dirty"
 }
 
 func (p *PullRequest) HasLabel(labelName string) bool {

@@ -158,3 +158,42 @@ func TestTerraform_Plan_Apply(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Apply complete! Resources: 1 added, 0 changed, 0 destroyed.", apply.Result)
 }
+
+func TestTerraform_Plan_IsEmptyPlan(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	tf := New(&Params{Version: "1.8.1", WorkDir: dir})
+	require.NoError(t, tf.Setup(ctx))
+	defer tf.Cleanup(ctx)
+	// terraform_data is a part of Terraform, so no provider is downloaded.
+	plan := func(config string) *Output {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "main.tf"), []byte(config), 0o600))
+		_, err := tf.Init(ctx, &InitParams{})
+		require.NoError(t, err)
+		out, err := tf.Plan(ctx, &PlanParams{Out: "test.tfplan"})
+		require.NoError(t, err)
+		return out
+	}
+
+	require.False(t, plan(`resource "terraform_data" "a" {}`).IsEmptyPlan)
+	_, err := tf.Apply(ctx, &ApplyParams{PlanFilePath: "test.tfplan"})
+	require.NoError(t, err)
+	require.True(t, plan(`resource "terraform_data" "a" {}`).IsEmptyPlan)
+
+	const output = `
+output "a" {
+  value = 1
+}
+`
+	require.False(t, plan(`resource "terraform_data" "a" {}`+output).IsEmptyPlan)
+
+	moved := plan(`resource "terraform_data" "b" {}
+
+moved {
+  from = terraform_data.a
+  to   = terraform_data.b
+}
+`)
+	require.True(t, moved.HasNoChanges)
+	require.False(t, moved.IsEmptyPlan, "the move has to be applied")
+}

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -215,17 +216,80 @@ projects:
 		require.NoError(t, app.executeIssueCommentEvent(ctx, newTestComment("mu unlock")))
 	})
 
-	t.Run("mu plan does not run on a pull request waiting for reviews", func(t *testing.T) {
+	blockers := []string{"a required review is missing", "the required check `test` has not succeeded"}
+	tests := []struct {
+		command string
+		state   string
+		// blockers are the reasons why GitHub blocks the pull request.
+		blockers []string
+		// comment is a part of the comment that explains why the command does not run, or "" if it does.
+		comment string
+	}{
+		{command: "mu plan", state: "blocked"},
+		{command: "mu plan", state: "behind"},
+		{command: "mu plan", state: "draft"},
+		{command: "mu plan", state: "unknown"},
+		{command: "mu plan", state: "dirty", comment: "- it has conflicts with the base branch\n"},
+		{command: "mu apply", state: "dirty", comment: "- it has conflicts with the base branch\n"},
+		{command: "mu import -p prod addr id", state: "blocked"},
+		{
+			command: "mu import -p prod addr id", state: "blocked", blockers: blockers,
+			comment: "- a required review is missing\n- the required check `test` has not succeeded\n",
+		},
+		{command: "mu state -p prod rm addr", state: "unstable"},
+		{command: "mu state -p prod rm addr", state: "behind", comment: "- it is not up to date with the base branch\n"},
+		{command: "mu state -p prod rm addr", state: "unknown", comment: "- GitHub is still checking"},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%s, %s, %d blockers", tt.command, tt.state, len(tt.blockers)), func(t *testing.T) {
+			t.Parallel()
+			app, m := newTestAppAndMock(gomock.NewController(t))
+			app.configPath = configPath
+			app.repoDir = t.TempDir()
+			app.allowCommands = []string{"plan", "apply", "import", "state"}
+			ctx := context.Background()
+			pr := newTestPullRequest(tt.state)
+			pr.HeadSHA = testCommits[0]
+			m.github.EXPECT().CanPush(ctx, testCommenter).Return(true, nil)
+			m.github.EXPECT().GetPullRequest(ctx, 1).Return(pr, nil)
+			m.github.EXPECT().MergeBlockers(ctx, 1, testCommits[0], gomock.Any()).Return(tt.blockers, nil).MaxTimes(1)
+
+			if tt.comment != "" {
+				m.github.EXPECT().CreateIssueComment(ctx, 1, gomock.Cond(func(body string) bool {
+					return strings.HasPrefix(body, "<!-- mu:") && strings.Contains(body, " was not run, because") &&
+						strings.Contains(body, tt.comment)
+				})).Return(nil)
+				require.ErrorIs(t, app.executeIssueCommentEvent(ctx, newTestComment(tt.command)), errNotMergeable)
+				return
+			}
+			// The command goes on. The error ends it here.
+			m.github.EXPECT().CreateLabel(ctx, "mu_in_progress_1", gomock.Any(), "").Return(assert.AnError)
+			require.ErrorIs(t, app.executeIssueCommentEvent(ctx, newTestComment(tt.command)), assert.AnError)
+		})
+	}
+
+	t.Run("nothing runs when the blockers cannot be read", func(t *testing.T) {
 		t.Parallel()
-		ctrl := gomock.NewController(t)
-		app, m := newTestAppAndMock(ctrl)
+		app, m := newTestAppAndMock(gomock.NewController(t))
 		app.configPath = configPath
-		app.allowCommands = []string{"plan", "unlock"}
+		app.allowCommands = []string{"import"}
 		ctx := context.Background()
 		m.github.EXPECT().CanPush(ctx, testCommenter).Return(true, nil)
-		m.github.EXPECT().GetPullRequest(ctx, 1).Return(newTestPullRequest("blocked", "mu_lock_prod"), nil)
+		m.github.EXPECT().GetPullRequest(ctx, 1).Return(newTestPullRequest("blocked"), nil)
+		m.github.EXPECT().MergeBlockers(ctx, 1, "", gomock.Any()).Return(nil, assert.AnError)
 
-		require.ErrorIs(t, app.executeIssueCommentEvent(ctx, newTestComment("mu plan")), errNotMergeable)
+		require.ErrorIs(t, app.executeIssueCommentEvent(ctx, newTestComment("mu import addr id")), assert.AnError)
+	})
+
+	t.Run("mu help runs on a pull request with conflicts", func(t *testing.T) {
+		t.Parallel()
+		app, m := newTestAppAndMock(gomock.NewController(t))
+		app.configPath = configPath
+		ctx := context.Background()
+		m.github.EXPECT().GetPullRequest(ctx, 1).Return(newTestPullRequest("dirty"), nil)
+		m.github.EXPECT().CreateIssueComment(ctx, 1, app.helpMessage()).Return(nil)
+
+		require.NoError(t, app.executeIssueCommentEvent(ctx, newTestComment("mu help")))
 	})
 }
 
@@ -384,12 +448,12 @@ projects:
 			err:        errApprovalsRequired,
 		},
 		{
-			// It goes on to the plan file, which does not exist.
+			// It goes on to lock the project, which another pull request has locked.
 			name:       "required approvals that the pull request adds do not count yet",
 			checkedOut: twoApprovals,
 			trusted:    noApprovals,
-			comment:    "There is no saved plan of the latest commit",
-			err:        errNotFoundPlanFile,
+			comment:    "This project is currently locked by PR: #2",
+			err:        errAlreadyLocked,
 		},
 		{
 			name:       "the default branch has no config file",
@@ -431,9 +495,13 @@ projects:
 			m.github.EXPECT().DeleteLabel(ctx, "mu_in_progress_1").Return(nil).AnyTimes()
 			m.github.EXPECT().ListFiles(ctx, 1).Return([]string{"infra/prod/main.tf"}, nil).AnyTimes()
 			m.github.EXPECT().ListReviews(ctx, 1).Return(nil, nil).AnyTimes()
-			m.github.EXPECT().MultiGetArtifactsByNames(ctx, gomock.Any()).Return(github.Artifacts{}, nil).AnyTimes()
-			m.github.EXPECT().FindPullRequestByLabel(ctx, gomock.Any()).Return(&github.PullRequest{Number: 1}, nil).AnyTimes()
+			m.github.EXPECT().MultiGetArtifactsByNames(ctx, gomock.Any()).DoAndReturn(
+				func(_ context.Context, names []string) (github.Artifacts, error) {
+					return github.Artifacts{names[0]: {ID: 1, Name: names[0]}}, nil
+				}).AnyTimes()
+			m.github.EXPECT().FindPullRequestByLabel(ctx, gomock.Any()).Return(&github.PullRequest{Number: 2}, nil).AnyTimes()
 			m.github.EXPECT().CreateCommitStatus(ctx, gomock.Any()).Return(nil).AnyTimes()
+			m.github.EXPECT().SucceededStatuses(ctx, gomock.Any()).Return(nil, nil).AnyTimes()
 			var comments []string
 			m.github.EXPECT().CreateIssueComment(ctx, 1, gomock.Any()).DoAndReturn(
 				func(_ context.Context, _ int, body string) error {

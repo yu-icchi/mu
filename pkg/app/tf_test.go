@@ -511,7 +511,9 @@ func TestApp_executeTerraformApply_savedPlans(t *testing.T) {
 					return &terraform.Output{HasError: project == tt.failed}, nil
 				}).AnyTimes()
 
-			err := app.executeTerraformApply(ctx, 1, testCommits[1], cfg, &command.Apply{})
+			pr := newTestPullRequest("clean")
+			pr.HeadSHA = testCommits[1]
+			err := app.executeTerraformApply(ctx, pr, cfg, &command.Apply{})
 			require.ErrorIs(t, err, tt.err)
 			if tt.failed != "" {
 				require.ErrorContains(t, err, tt.failed+": ")
