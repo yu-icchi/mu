@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -39,6 +40,17 @@ func (c *Config) Validate() error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", err, ErrInvalidConfig)
 	}
+	names := make(map[string]struct{}, len(c.Projects))
+	for _, project := range c.Projects {
+		// Locks, commit statuses and -p tell projects apart by name only.
+		if _, ok := names[project.Name]; ok {
+			return fmt.Errorf("duplicate project name %q: %w", project.Name, ErrInvalidConfig)
+		}
+		names[project.Name] = struct{}{}
+		if err := project.Plan.validatePaths(project.Dir); err != nil {
+			return fmt.Errorf("project %q: %w: %w", project.Name, err, ErrInvalidConfig)
+		}
+	}
 	return nil
 }
 
@@ -48,7 +60,14 @@ func (c *Config) UnmarshalYAML(unmarshal func(any) error) error {
 		return err
 	}
 	for _, project := range c.Projects {
-		project.Dir = path.Clean(project.Dir)
+		if project == nil {
+			// An empty list item. Validate reports it.
+			continue
+		}
+		// path.Clean turns an empty dir into ".", which would hide from Validate that it is missing.
+		if project.Dir != "" {
+			project.Dir = path.Clean(project.Dir)
+		}
 		if project.Terraform == nil {
 			project.Terraform = &Terraform{}
 		}
@@ -174,16 +193,37 @@ type Plan struct {
 	Auto  bool     `yaml:"auto"`
 }
 
+// pathPattern returns the pattern path of plan.paths, which is relative to baseDir, relative to
+// the repository root, and whether it is an exclusion ("!").
+func pathPattern(baseDir, path string) (pattern string, exclusion bool) {
+	path, exclusion = strings.CutPrefix(strings.TrimSpace(path), "!")
+	return filepath.Join(baseDir, path), exclusion
+}
+
+// validatePaths returns an error for the first of plan.paths that is not a valid pattern.
+// HasMatchedPaths matches nothing with such a pattern, so the project would never be planned.
+func (p *Plan) validatePaths(baseDir string) error {
+	for _, path := range p.Paths {
+		// Check the pattern without "!": the matcher skips an exclusion when nothing matched before
+		// it. Some mistakes show up only when the matcher compiles the pattern to match a file.
+		pattern, _ := pathPattern(baseDir, path)
+		matcher, err := patternmatcher.New([]string{pattern})
+		if err == nil {
+			_, err = matcher.MatchesOrParentMatches("main.tf")
+		}
+		if err != nil {
+			return fmt.Errorf("invalid plan.paths pattern %q: %w", path, err)
+		}
+	}
+	return nil
+}
+
+// HasMatchedPaths reports whether plan.paths, relative to baseDir, match any of files. Validate
+// makes sure that the patterns are valid; an invalid one matches nothing.
 func (p *Plan) HasMatchedPaths(baseDir string, files []string) bool {
 	patterns := make([]string, 0, len(p.Paths))
 	for _, path := range p.Paths {
-		path = strings.TrimSpace(path)
-		var exclusion bool
-		if path != "" && path[0] == '!' {
-			path = path[1:]
-			exclusion = true
-		}
-		pattern := filepath.Join(baseDir, path)
+		pattern, exclusion := pathPattern(baseDir, path)
 		if exclusion {
 			pattern = "!" + pattern
 		}
@@ -228,6 +268,8 @@ func WithDefaultTerraformVersion(version string) Option {
 	}
 }
 
+// Load reads the config file at filePath. It returns an error for keys that do not exist, since
+// a mistyped key such as require_approval would otherwise turn off the setting unnoticed.
 func Load(filePath string, opts ...Option) (*Config, error) {
 	o := &options{}
 	for i := range opts {
@@ -241,8 +283,11 @@ func Load(filePath string, opts ...Option) (*Config, error) {
 	cfg := &Config{
 		defaultTerraformVersion: o.defaultTerraformVersion,
 	}
-	if err := yaml.Unmarshal([]byte(expanded), cfg); err != nil {
-		return nil, err
+	decoder := yaml.NewDecoder(strings.NewReader(expanded))
+	decoder.KnownFields(true)
+	// An empty file is an empty config, which Validate reports.
+	if err := decoder.Decode(cfg); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidConfig, err)
 	}
 	return cfg, nil
 }

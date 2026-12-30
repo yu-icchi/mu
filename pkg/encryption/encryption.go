@@ -79,12 +79,12 @@ func (e *Encryptor) Encrypt(dst io.Writer, src io.Reader) error {
 	if err != nil {
 		return err
 	}
-	defer w.Close()
 	if _, err := io.Copy(w, src); err != nil {
 		return err
 	}
-
-	return nil
+	// Close encrypts and writes the last chunk. Without it, or when it fails, the file is cut
+	// short and does not decrypt.
+	return w.Close()
 }
 
 // Decrypt writes src decrypted to dst. If src turns out to be changed or truncated partway,

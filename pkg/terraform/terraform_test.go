@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -85,6 +87,37 @@ func TestTerraform_CompareVersion(t *testing.T) {
 			assert.ErrorIs(t, err, tt.expectErr)
 		})
 	}
+}
+
+func TestTerraform_SwitchWorkspace(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	// A configured backend, unlike the default one, needs init before a workspace can be selected.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.tf"), []byte(`terraform {
+  backend "local" {}
+}
+
+output "workspace" {
+  value = terraform.workspace
+}
+`), 0o600))
+	tf := New(&Params{Version: "1.8.1", WorkDir: dir})
+	require.NoError(t, tf.Setup(ctx))
+	defer tf.Cleanup(ctx)
+
+	initLog := new(strings.Builder)
+	_, err := tf.Init(ctx, &InitParams{}, WithStream(initLog))
+	require.NoError(t, err)
+	afterInit := initLog.String()
+
+	// Created the first time and selected the second time.
+	require.NoError(t, tf.SwitchWorkspace(ctx, "staging"))
+	require.NoError(t, tf.SwitchWorkspace(ctx, "staging"))
+	require.Equal(t, afterInit, initLog.String(), "SwitchWorkspace writes to the stream of Init")
+
+	plan, err := tf.Plan(ctx, &PlanParams{})
+	require.NoError(t, err)
+	require.Contains(t, plan.ChangedResult, `+ workspace = "staging"`)
 }
 
 func TestTerraform_Plan_Apply(t *testing.T) {

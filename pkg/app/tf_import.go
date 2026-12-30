@@ -23,9 +23,6 @@ func (a *App) tfImport(ctx context.Context, prNum int, cfg *config.Project, cmd 
 	if err := tf.CompareVersion(ctx, cfg.Terraform.GetVersion()); err != nil {
 		return err
 	}
-	if err := tf.SwitchWorkspace(ctx, cfg.Workspace); err != nil {
-		return err
-	}
 
 	a.action.StartGroup(fmt.Sprintf("mu init --project=%s --workspace=%s", cfg.Name, cfg.Workspace))
 	initRet, err := tf.Init(ctx, &terraform.InitParams{
@@ -45,6 +42,10 @@ func (a *App) tfImport(ctx context.Context, prNum int, cfg *config.Project, cmd 
 			return err
 		}
 		return errInitFailed
+	}
+	// Selecting a workspace needs an initialized backend, so it comes after init.
+	if err := tf.SwitchWorkspace(ctx, cfg.Workspace); err != nil {
+		return err
 	}
 
 	varFiles := cfg.Terraform.GetVarFiles()

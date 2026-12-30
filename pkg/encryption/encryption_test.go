@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"filippo.io/age"
@@ -78,6 +79,30 @@ func TestEncryptor_Encrypt_defaultWorkFactor(t *testing.T) {
 	// The scrypt stanza is "-> scrypt <salt> <work factor>".
 	header := strings.SplitN(buf.String(), "\n", 3)[1]
 	assert.True(t, strings.HasSuffix(header, " 18"), header)
+}
+
+// limitedWriter fails once more than limit bytes are written, like a full disk.
+type limitedWriter struct {
+	limit int
+	buf   bytes.Buffer
+}
+
+func (w *limitedWriter) Write(p []byte) (int, error) {
+	if w.buf.Len()+len(p) > w.limit {
+		return 0, syscall.ENOSPC
+	}
+	return w.buf.Write(p)
+}
+
+func TestEncryptor_Encrypt_writeError(t *testing.T) {
+	t.Parallel()
+	e := newTestEncryptor(t, "key")
+	// Smaller than one chunk, so that the contents are written only when the encryption is closed.
+	plain := bytes.Repeat([]byte("x"), 10_000)
+	size := len(encrypt(t, e, plain))
+
+	require.NoError(t, e.Encrypt(&limitedWriter{limit: size}, bytes.NewReader(plain)))
+	require.ErrorIs(t, e.Encrypt(&limitedWriter{limit: size - 1}, bytes.NewReader(plain)), syscall.ENOSPC)
 }
 
 func TestEncryptor_Decrypt_errors(t *testing.T) {

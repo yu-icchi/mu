@@ -16,8 +16,6 @@ projects:
       auto: true
     apply:
       require_approvals: 1
-      owners:
-        - test_user
   - name: sample
     dir: "./test/sample"
     terraform:

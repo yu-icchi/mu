@@ -335,7 +335,6 @@ func TestApp_tfPlan(t *testing.T) {
 				m.github.EXPECT().AddPullRequestLabels(ctx, 1, []string{"mu_lock_test"}).Return(nil)
 				m.terraform.EXPECT().Setup(ctx).Return(nil)
 				m.terraform.EXPECT().CompareVersion(ctx, "1.9.1").Return(nil)
-				m.terraform.EXPECT().SwitchWorkspace(ctx, "default").Return(nil)
 				m.terraform.EXPECT().Init(ctx, gomock.Any(), gomock.Any()).
 					DoAndReturn(func(_ context.Context, params *terraform.InitParams, opts ...terraform.Option) (*terraform.Output, error) {
 						expectParams := &terraform.InitParams{
@@ -521,7 +520,6 @@ func TestApp_tfPlan(t *testing.T) {
 				m.github.EXPECT().AddPullRequestLabels(ctx, 1, []string{"mu_lock_test"}).Return(nil)
 				m.terraform.EXPECT().Setup(ctx).Return(nil)
 				m.terraform.EXPECT().CompareVersion(ctx, "1.9.1").Return(nil)
-				m.terraform.EXPECT().SwitchWorkspace(ctx, "default").Return(nil)
 				m.terraform.EXPECT().Init(ctx, &terraform.InitParams{
 					BackendConfig:     nil,
 					BackendConfigPath: "",
@@ -562,6 +560,7 @@ func TestApp_tfPlan(t *testing.T) {
 				m.github.EXPECT().AddPullRequestLabels(ctx, 1, []string{"mu_lock_test"}).Return(nil)
 				m.terraform.EXPECT().Setup(ctx).Return(nil)
 				m.terraform.EXPECT().CompareVersion(ctx, "1.9.1").Return(nil)
+				m.terraform.EXPECT().Init(ctx, gomock.Any(), gomock.Any()).Return(&terraform.Output{RawLog: "init log"}, nil)
 				m.terraform.EXPECT().SwitchWorkspace(ctx, "default").Return(assert.AnError)
 				m.github.EXPECT().CreateCommitStatus(ctx, &github.CommitStatus{
 					Sha:       "test-sha",
@@ -986,7 +985,6 @@ func TestApp_tfPlan(t *testing.T) {
 				m.github.EXPECT().AddPullRequestLabels(ctx, 1, []string{"mu_lock_test"}).Return(nil)
 				m.terraform.EXPECT().Setup(ctx).Return(nil)
 				m.terraform.EXPECT().CompareVersion(ctx, "1.9.1").Return(nil)
-				m.terraform.EXPECT().SwitchWorkspace(ctx, "default").Return(nil)
 				m.terraform.EXPECT().Init(ctx, gomock.Any(), gomock.Any()).
 					DoAndReturn(func(_ context.Context, params *terraform.InitParams, opts ...terraform.Option) (*terraform.Output, error) {
 						expectParams := &terraform.InitParams{
@@ -1037,7 +1035,6 @@ func TestApp_tfPlan(t *testing.T) {
 				m.github.EXPECT().AddPullRequestLabels(ctx, 1, []string{"mu_lock_test"}).Return(nil)
 				m.terraform.EXPECT().Setup(ctx).Return(nil)
 				m.terraform.EXPECT().CompareVersion(ctx, "1.9.1").Return(nil)
-				m.terraform.EXPECT().SwitchWorkspace(ctx, "default").Return(nil)
 				m.terraform.EXPECT().Init(ctx, gomock.Any(), gomock.Any()).
 					DoAndReturn(func(_ context.Context, params *terraform.InitParams, opts ...terraform.Option) (*terraform.Output, error) {
 						expectParams := &terraform.InitParams{

@@ -1,7 +1,6 @@
 package action
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"os"
@@ -32,8 +31,13 @@ func inputEnv(name string) string {
 
 func Failed(msg string) {
 	const failure = 1
-	_, _ = fmt.Fprintf(os.Stderr, "::error::%s\n", msg)
+	_, _ = fmt.Fprintf(os.Stderr, "::error::%s\n", escapeData(msg))
 	os.Exit(failure)
+}
+
+// escapeData escapes the message of a workflow command, which otherwise ends at its first newline.
+func escapeData(msg string) string {
+	return strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A").Replace(msg)
 }
 
 func Repo() string {
@@ -96,15 +100,7 @@ func (a *Action) AddStepSummary(msg string) error {
 	}
 	a.stepSummaryLocker.Lock()
 	defer a.stepSummaryLocker.Unlock()
-	scanner := bufio.NewScanner(strings.NewReader(msg))
-	for scanner.Scan() {
-		text := scanner.Text()
-		err := a.writeFile(path, text+"\n")
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return a.writeFile(path, strings.TrimSuffix(msg, "\n")+"\n")
 }
 
 func (a *Action) writeFile(path, msg string) error {

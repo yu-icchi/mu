@@ -52,9 +52,6 @@ func (a *App) tfPlan(
 	if err := tf.CompareVersion(ctx, projectCfg.Terraform.GetVersion()); err != nil {
 		return nil, err
 	}
-	if err := tf.SwitchWorkspace(ctx, projectCfg.Workspace); err != nil {
-		return nil, err
-	}
 
 	a.action.StartGroup(fmt.Sprintf("mu init --project=%s --workspace=%s", projectCfg.Name, projectCfg.Workspace))
 	initRet, err := tf.Init(ctx, &terraform.InitParams{
@@ -77,6 +74,10 @@ func (a *App) tfPlan(
 			return nil, err
 		}
 		return nil, errInitFailed
+	}
+	// Selecting a workspace needs an initialized backend, so it comes after init.
+	if err := tf.SwitchWorkspace(ctx, projectCfg.Workspace); err != nil {
+		return nil, err
 	}
 
 	filename := a.genPlanFilename(projectCfg.Name, projectCfg.Workspace, prNum)
@@ -170,7 +171,7 @@ func (a *App) outputPlanSucceededResult(
 	ctx context.Context, prNum int, cfg *config.Project, out *terraform.Output,
 ) error {
 	comment := a.planSucceededMessage(cfg, out)
-	messages := a.splitMessages(strings.NewReader(comment))
+	messages := a.splitMessages(comment)
 	for _, msg := range messages {
 		if err := a.github.CreateIssueComment(ctx, prNum, msg); err != nil {
 			return err
@@ -183,7 +184,7 @@ func (a *App) outputPlanFailedResult(
 	ctx context.Context, prNum int, cfg *config.Project, out *terraform.Output,
 ) error {
 	comment := a.planFailedMessage(cfg, out)
-	messages := a.splitMessages(strings.NewReader(comment))
+	messages := a.splitMessages(comment)
 	for _, msg := range messages {
 		if err := a.github.CreateIssueComment(ctx, prNum, msg); err != nil {
 			return err
