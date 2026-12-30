@@ -30,6 +30,7 @@ mu plans your Terraform changes when a pull request is opened, posts the plan as
 - **Project locks**: while a pull request holds a project, other pull requests cannot plan or apply it.
 - **Readable results**: plan and apply results are posted as comments with a colored diff. Outdated result comments are minimized, and long output is split across several comments.
 - **Commit statuses** per project and command, and the full Terraform log in the job summary.
+- **Merge only after the apply** (optional): make the `mu/apply` status required in branch protection. `mu apply` still runs while only this status blocks the merge.
 - **Required approvals** before `mu apply`, per project, counted from people with write access on the latest commit.
 - **Encrypted plan files** (optional): with a shared key in an environment variable, plan files are encrypted before they are uploaded as artifacts.
 - **Masks** (optional): known secrets and patterns are replaced with `***` in comments, the job summary and the log.
@@ -104,6 +105,7 @@ jobs:
       pull-requests: write
       issues: write
       statuses: write # commit statuses
+      checks: read # find out what blocks the merge before `mu apply`
       actions: write # find, download and delete plan artifacts, also for `mu plan`
     steps:
       - name: "Checkout pull_request"
@@ -189,6 +191,7 @@ projects:
 | `projects[].plan.paths` | yes | | Patterns of files that belong to the project, relative to `dir`. See [Path patterns](#path-patterns). At least one is required. |
 | `projects[].plan.auto` | | `false` | Plan automatically when matching files change in a pull request. |
 | `projects[].apply.require_approvals` | | `0` | Number of approving reviews required before `mu apply` runs for this project. Only the latest review of each reviewer with write access to the repository counts, and only if it approves the latest commit of the pull request. Read from the default branch, see [Apply conditions](#apply-conditions). |
+| `projects[].apply.require_mergeable` | | `true` | Whether `mu apply` runs for this project only when GitHub allows merging the pull request. A pull request with conflicts is never applied. Read from the default branch, see [Apply conditions](#apply-conditions). |
 | `projects[].lock_label_color` | | random | Color of the project's lock label, as a hex code without `#`, e.g. `d93f0b`. |
 
 When `backend_config` or `backend_config_path` is set, `terraform init` also runs with `-reconfigure`.
@@ -211,10 +214,12 @@ Patterns are matched against the files changed in the pull request. Later patter
 
 ### Apply conditions
 
-`mu apply` takes the settings under `apply`, such as `require_approvals`, from the configuration file on the default branch of the repository. Otherwise a pull request could lower the number of approvals that it needs itself. A change of these settings takes effect once it is merged into the default branch, also for pull requests into other branches. All other settings come from the configuration file of the pull request.
+`mu apply` takes the settings under `apply`, `require_approvals` and `require_mergeable`, from the configuration file on the default branch of the repository. Otherwise a pull request could lower the number of approvals that it needs itself. A change of these settings takes effect once it is merged into the default branch, also for pull requests into other branches. All other settings come from the configuration file of the pull request.
 
 - The configuration file must exist on the default branch, at the path in `config_path`. Until it is merged there, `mu apply` applies nothing.
-- A project is found on the default branch by its `name`, `dir` and `workspace` together. If the pull request adds a project or changes one of these, the project needs as many approvals as the strictest project on the default branch, or its own `require_approvals` if that is higher.
+- A project is found on the default branch by its `name`, `dir` and `workspace` together. If the pull request adds a project or changes one of these, the project needs as many approvals as the strictest project on the default branch, or its own `require_approvals` if that is higher. In the same way, it needs a mergeable pull request if any project on the default branch or its own `require_mergeable` asks for that.
+
+With `require_mergeable`, `mu apply` runs only when the merge state that GitHub reports is `clean`, `unstable` or `has_hooks`. If it is `blocked`, mu looks for the reasons. It goes on when the only one is that a required `mu/apply` status has not succeeded, since only `mu apply` can change that (see [Merge only after the apply](#merge-only-after-the-apply)). Otherwise it comments the reasons, such as missing reviews or checks, and applies nothing.
 
 ### Environment variables
 
@@ -256,6 +261,15 @@ mu <command> [flags] [-- terraform flags]
 | `mu import [-p PROJECT] [-w WORKSPACE] ADDRESS ID [-- TERRAFORM_FLAGS]` | Run `terraform import` in one project. |
 | `mu state [-p PROJECT] [-w WORKSPACE] rm ADDRESS... [-- -dry-run]` | Run `terraform state rm` in one project. |
 | `mu help` | Show the usage. |
+
+What the pull request needs before a command runs:
+
+| Command | Condition |
+|---|---|
+| `mu plan` | No conflicts with the base branch. It also runs on drafts and before the reviews, so that reviewers can see the plan. |
+| `mu apply` | No conflicts, and the [apply conditions](#apply-conditions) of each project. By default, GitHub has to allow merging the pull request. |
+| `mu import`, `mu state rm` | GitHub allows merging the pull request. A required `mu/apply` status does not count here either. |
+| `mu unlock`, `mu help` | None. |
 
 Choosing the target projects:
 
@@ -299,7 +313,7 @@ mu apply -p production
 mu apply -w staging
 ```
 
-For each target project, mu checks the required approvals (see [Apply conditions](#apply-conditions)), downloads the saved plan file and runs `terraform apply` with it. Only plans of the latest commit of the pull request are applied. If there is none, for example because new commits were pushed after the plan or because it was already applied, mu asks you to run `mu plan`. If only some of the projects have one, mu applies those and comments which projects it skipped.
+For each target project, mu checks whether the pull request can be merged and has the required approvals (see [Apply conditions](#apply-conditions)), downloads the saved plan file and runs `terraform apply` with it. Only plans of the latest commit of the pull request are applied. If there is none, for example because new commits were pushed after the plan or because it was already applied, mu asks you to run `mu plan`. If only some of the projects have one, mu applies those and comments which projects it skipped.
 
 Projects are applied one by one, and mu stops at the first failure. The plan files of the projects that were applied are deleted. Those of the others are kept, so `mu apply` can go on with them once the problem is solved. If Terraform reports that a saved plan is stale, because the failed apply already changed something, run `mu plan` again.
 
@@ -317,7 +331,7 @@ Releases this pull request's locks on the target projects, deletes their saved p
 
 Without `-p`, the targets are the projects whose `plan.paths` match the changed files, plus every project this pull request holds a lock on, so that no lock is left behind. mu runs the same unlock when the pull request is closed.
 
-Unlike the other commands, `mu unlock` also runs when the pull request is not mergeable, for example while it waits for the reviews that branch protection requires.
+`mu unlock` runs whatever the state of the pull request is, also when it has conflicts.
 
 `--force-unlock LOCK_ID` also runs `terraform force-unlock LOCK_ID` to release a Terraform **state** lock, for example after a cancelled run. It works on exactly one project, so add `-p` when several projects match.
 
@@ -376,9 +390,20 @@ When a new result is posted, mu minimizes its earlier plan, apply and init comme
 mu sets a commit status on the head commit of the pull request for each project and command, linking to the workflow run:
 
 - `mu/plan: <project>`: the plan summary, e.g. `Plan: 1 to add, 0 to change, 0 to destroy.`
-- `mu/apply: <project>`: `Apply succeeded.`
+- `mu/apply: <project>`: `Apply succeeded.` It is pending from the plan until the apply. A plan without changes sets it to `No changes to apply.`, since there is nothing to do.
+- `mu/apply`: the overall status, e.g. `1 of 2 projects applied.` It succeeds when every project that `mu apply` without `-p` targets is applied or has no changes, and also when the pull request changes no project. This includes projects without `plan.auto`, which need a `mu plan` first.
 
-Do not make these statuses required in branch protection. Comment commands only run on mergeable pull requests (see [Troubleshooting](#troubleshooting)), so a required status that is not set yet would keep `mu apply` from running.
+mu sets the `mu/apply` statuses only if `apply` is in [`allow_commands`](#inputs). They belong to a commit, so they start over when new commits are pushed. `mu import` and `mu state rm` set them back to pending too, since the project has to be planned again.
+
+### Merge only after the apply
+
+To keep pull requests from being merged before their changes are applied, make the status `mu/apply` required for the branch, in a branch protection rule or a ruleset. Choose GitHub Actions as its source. If GitHub does not offer the status yet, open a pull request first, so that mu sets it once.
+
+- Require only `mu/apply`, not the statuses of the projects. A pull request that does not change a project never gets its status, and could not be merged.
+- `mu apply` still runs, because it ignores its own statuses when it checks whether the pull request can be merged. For that, the job needs the permission `checks: read`, as in the [workflow](#workflow) above.
+- Pull requests that were opened before mu set this status get it with the next push or `mu plan`. The same goes for pull requests from forks, whose auto plan has a read-only token: comment `mu plan`.
+- Projects come from the configuration file of the pull request. Review changes of that file: a pull request that removes a project from it does not have to apply it.
+- This prevents mistakes, not misuse. People with write access can set commit statuses themselves.
 
 ### Job summary
 
@@ -506,6 +531,8 @@ Limits:
 
 - Runs only on Linux x86_64 runners. The action downloads the `x86_64` build of mu and needs `bash`, `curl` and `tar`.
 - Handles only the `pull_request` and `issue_comment` events. `pull_request_target` is not supported.
+- Merge queues do not work with a required `mu/apply` status, since mu does not run for the commits of the queue.
+- GitHub does not say why it blocks a merge, so mu checks the usual reasons: reviews, conversations and required checks. When a required `mu/apply` status blocks the merge, `mu apply` does not notice other reasons, such as unsigned commits or required deployments. GitHub still enforces them at the merge.
 
 ## Troubleshooting
 
@@ -513,7 +540,10 @@ Limits:
 |---|---|
 | Nothing happens after a comment | The comment must start with `mu <command>` and be a single line. A command not in `allow_commands` gets an "unknown command" reply. With the [workflow](#workflow) above, comments from users who are not owners, members or collaborators are ignored. |
 | `mu ... was not run, because ... does not have write access to this repository` | Only people with [write access](#commands) can run commands. Ask someone who has it to comment, or have the write, maintain or admin role granted. Bots of GitHub Apps cannot run commands. |
-| The job fails with `conflict: <state>` | Comment commands other than `mu unlock` run only when GitHub reports the pull request as mergeable (merge state `clean`, `unstable` or `has_hooks`). Resolve conflicts (`dirty`), update the branch (`behind`), mark a draft ready for review (`draft`), or satisfy required reviews and checks (`blocked`). `unknown` means GitHub is still computing the state, so retry a moment later. |
+| `mu ... was not run, because the pull request cannot be merged` | The command needs a pull request that GitHub allows to merge (see [Commands](#commands)). The comment lists the reasons: resolve conflicts, update the branch, mark a draft ready for review, or get the required reviews and checks. If GitHub is still checking, retry a moment later. To run `mu apply` for a project without this condition, set [`require_mergeable: false`](#apply-conditions). |
+| `GitHub blocks it for a reason that mu cannot see` | The reviews, conversations and required checks that mu can see are fine, but GitHub still blocks the merge. Look at the merge box of the pull request, for example for unsigned commits or required deployments. A rule about who can push to the branch can be the reason too, if it does not include the token of mu. If the reason is fine for you, set [`require_mergeable: false`](#apply-conditions). |
+| The job fails with `find out why merging the pull request is blocked: ...` | mu could not read the reviews, checks or rules of the pull request. Give the job the permission `checks: read`, as in the [workflow](#workflow) above. |
+| The status `mu/apply` stays pending | A project is not applied. The statuses `mu/apply: <project>` show which one, unless it was not planned yet. Run `mu plan` and `mu apply`. If the pull request will not be applied, close it. |
 | `This project is currently locked by PR: #N` | Another pull request holds the [project lock](#project-lock). Finish or close it, run `mu unlock` there, or delete the `mu_lock_<project>` label. |
 | `The operation was canceled because #N is currently in progress` | Another mu command is running on this pull request. If none is running, delete the `mu_in_progress_<number>` label or comment `mu unlock`. |
 | `Nothing was planned, because the code that is checked out (...) is not that of the latest commit` | New commits were pushed after the `mu plan` comment. Run `mu plan` again. If it happens every time, the workflow checks out something else than `refs/pull/<number>/merge` for comments, or commits on top of it (see [Workflow](#workflow)). |

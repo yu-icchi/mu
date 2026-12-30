@@ -42,9 +42,9 @@ func (c *Config) GetProject(name string) *Project {
 // could rename a project, or point one without conditions at the dir of another. The conditions of a
 // project that trusted does not have are the strictest ones there, or its own if they are stricter.
 func (c *Config) UseApplyOf(trusted *Config) {
-	var strictest int
+	strictest := &Apply{RequireMergeable: new(false)}
 	for _, project := range trusted.Projects {
-		strictest = max(strictest, project.Apply.GetRequireApprovals())
+		strictest = strictest.stricter(project.Apply)
 	}
 	for _, project := range c.Projects {
 		if same := trusted.GetProject(project.Name); same != nil &&
@@ -52,9 +52,7 @@ func (c *Config) UseApplyOf(trusted *Config) {
 			project.Apply = same.Apply
 			continue
 		}
-		project.Apply = &Apply{
-			RequireApprovals: max(strictest, project.Apply.GetRequireApprovals()),
-		}
+		project.Apply = strictest.stricter(project.Apply)
 	}
 }
 
@@ -270,7 +268,22 @@ func (p *Plan) HasMatchedPaths(baseDir string, files []string) bool {
 }
 
 type Apply struct {
-	RequireApprovals int `yaml:"require_approvals"`
+	RequireApprovals int   `yaml:"require_approvals"`
+	RequireMergeable *bool `yaml:"require_mergeable"`
+}
+
+// GetRequireMergeable reports whether GitHub has to allow merging the pull request before it is
+// applied. It is the default.
+func (a *Apply) GetRequireMergeable() bool {
+	return a == nil || a.RequireMergeable == nil || *a.RequireMergeable
+}
+
+// stricter returns the stricter one of each condition in a and b.
+func (a *Apply) stricter(b *Apply) *Apply {
+	return &Apply{
+		RequireApprovals: max(a.GetRequireApprovals(), b.GetRequireApprovals()),
+		RequireMergeable: new(a.GetRequireMergeable() || b.GetRequireMergeable()),
+	}
 }
 
 func (a *Apply) GetRequireApprovals() int {

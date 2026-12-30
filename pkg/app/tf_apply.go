@@ -25,6 +25,16 @@ func (a *App) tfApply(
 	ctx context.Context, prNum int, sha string,
 	projectCfg *config.Project, artifact *github.Artifact, reviews github.Reviews,
 ) (out *outputApply, err error) {
+	// This comes before everything that sets the status of the project: an earlier mu apply may have
+	// applied the plan, and that still counts.
+	if artifact == nil {
+		const msgTemp = "%s\nThere is no saved plan of the latest commit (%s) for the `%s` project. Please run `mu plan`."
+		if err := a.github.CreateIssueComment(ctx, prNum, fmt.Sprintf(msgTemp, muPlanMeta, sha, projectCfg.Name)); err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("plan file is not found: %s: %w", projectCfg.Name, errNotFoundPlanFile)
+	}
+
 	defer func() {
 		rec := recover()
 		if err == nil && rec == nil {
@@ -56,16 +66,9 @@ func (a *App) tfApply(
 	if err := a.lock(ctx, projectCfg.Name, prNum, command.ApplyType, projectCfg.LockLabelColor); err != nil {
 		return nil, err
 	}
+
 	if err := a.updatePendingStatus(ctx, sha, projectCfg.Name, command.ApplyType); err != nil {
 		return nil, err
-	}
-
-	if artifact == nil {
-		const msgTemp = "%s\nThere is no saved plan of the latest commit (%s) for the `%s` project. Please run `mu plan`."
-		if err := a.github.CreateIssueComment(ctx, prNum, fmt.Sprintf(msgTemp, muPlanMeta, sha, projectCfg.Name)); err != nil {
-			return nil, err
-		}
-		return nil, fmt.Errorf("plan file is not found: %s: %w", projectCfg.Name, errNotFoundPlanFile)
 	}
 
 	filename := a.genPlanFilename(projectCfg.Name, projectCfg.Workspace, prNum)

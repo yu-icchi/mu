@@ -321,6 +321,22 @@ func (mr *MockRepositoriesMockRecorder) CreateStatus(ctx, owner, repo, ref, stat
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateStatus", reflect.TypeOf((*MockRepositories)(nil).CreateStatus), ctx, owner, repo, ref, status)
 }
 
+// GetCombinedStatus mocks base method.
+func (m *MockRepositories) GetCombinedStatus(ctx context.Context, owner, repo, ref string, opts *github.ListOptions) (*github.CombinedStatus, *github.Response, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetCombinedStatus", ctx, owner, repo, ref, opts)
+	ret0, _ := ret[0].(*github.CombinedStatus)
+	ret1, _ := ret[1].(*github.Response)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// GetCombinedStatus indicates an expected call of GetCombinedStatus.
+func (mr *MockRepositoriesMockRecorder) GetCombinedStatus(ctx, owner, repo, ref, opts any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetCombinedStatus", reflect.TypeOf((*MockRepositories)(nil).GetCombinedStatus), ctx, owner, repo, ref, opts)
+}
+
 // GetContents mocks base method.
 func (m *MockRepositories) GetContents(ctx context.Context, owner, repo, path string, opts *github.RepositoryContentGetOptions) (*github.RepositoryContent, []*github.RepositoryContent, *github.Response, error) {
 	m.ctrl.T.Helper()
@@ -352,6 +368,22 @@ func (m *MockRepositories) GetPermissionLevel(ctx context.Context, owner, repo, 
 func (mr *MockRepositoriesMockRecorder) GetPermissionLevel(ctx, owner, repo, user any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetPermissionLevel", reflect.TypeOf((*MockRepositories)(nil).GetPermissionLevel), ctx, owner, repo, user)
+}
+
+// ListRulesForBranch mocks base method.
+func (m *MockRepositories) ListRulesForBranch(ctx context.Context, owner, repo, branch string, opts *github.ListOptions) (*github.BranchRules, *github.Response, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListRulesForBranch", ctx, owner, repo, branch, opts)
+	ret0, _ := ret[0].(*github.BranchRules)
+	ret1, _ := ret[1].(*github.Response)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// ListRulesForBranch indicates an expected call of ListRulesForBranch.
+func (mr *MockRepositoriesMockRecorder) ListRulesForBranch(ctx, owner, repo, branch, opts any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListRulesForBranch", reflect.TypeOf((*MockRepositories)(nil).ListRulesForBranch), ctx, owner, repo, branch, opts)
 }
 
 // MockReactions is a mock of Reactions interface.

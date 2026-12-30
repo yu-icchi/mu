@@ -332,6 +332,21 @@ func (mr *MockGithubMockRecorder) ListReviews(ctx, number any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListReviews", reflect.TypeOf((*MockGithub)(nil).ListReviews), ctx, number)
 }
 
+// MergeBlockers mocks base method.
+func (m *MockGithub) MergeBlockers(ctx context.Context, number int, sha string, isOwn func(string) bool) ([]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MergeBlockers", ctx, number, sha, isOwn)
+	ret0, _ := ret[0].([]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// MergeBlockers indicates an expected call of MergeBlockers.
+func (mr *MockGithubMockRecorder) MergeBlockers(ctx, number, sha, isOwn any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MergeBlockers", reflect.TypeOf((*MockGithub)(nil).MergeBlockers), ctx, number, sha, isOwn)
+}
+
 // MultiGetArtifactsByNames mocks base method.
 func (m *MockGithub) MultiGetArtifactsByNames(ctx context.Context, names []string) (github.Artifacts, error) {
 	m.ctrl.T.Helper()
@@ -345,6 +360,21 @@ func (m *MockGithub) MultiGetArtifactsByNames(ctx context.Context, names []strin
 func (mr *MockGithubMockRecorder) MultiGetArtifactsByNames(ctx, names any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MultiGetArtifactsByNames", reflect.TypeOf((*MockGithub)(nil).MultiGetArtifactsByNames), ctx, names)
+}
+
+// SucceededStatuses mocks base method.
+func (m *MockGithub) SucceededStatuses(ctx context.Context, sha string) (map[string]bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SucceededStatuses", ctx, sha)
+	ret0, _ := ret[0].(map[string]bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SucceededStatuses indicates an expected call of SucceededStatuses.
+func (mr *MockGithubMockRecorder) SucceededStatuses(ctx, sha any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SucceededStatuses", reflect.TypeOf((*MockGithub)(nil).SucceededStatuses), ctx, sha)
 }
 
 // MockEvent is a mock of Event interface.

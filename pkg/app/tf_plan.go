@@ -18,6 +18,8 @@ import (
 type outputPlan struct {
 	path   string
 	result string
+	// empty is whether the plan has nothing to apply.
+	empty bool
 }
 
 func (a *App) tfPlan(
@@ -122,6 +124,7 @@ func (a *App) tfPlan(
 	out = &outputPlan{
 		path:   planFilePath,
 		result: planRet.Result,
+		empty:  planRet.IsEmptyPlan,
 	}
 	return out, nil
 }

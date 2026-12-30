@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/yu-icchi/mu/pkg/action"
 	"github.com/yu-icchi/mu/pkg/archive"
@@ -175,10 +176,20 @@ func (a *App) executeIssueCommentEvent(ctx context.Context, event *github.IssueC
 	if err != nil {
 		return err
 	}
-	// mu unlock runs on any pull request, so that locks taken by an auto plan can be released
-	// while the pull request is, for example, still waiting for the reviews branch protection requires.
-	if muCmd.Type() != command.UnlockType && !pr.IsMergeable() {
-		return fmt.Errorf("%w: %s", errNotMergeable, pr.MergeableState)
+	switch muCmd.Type() {
+	case command.HelpType, command.UnlockType:
+		// mu unlock runs on any pull request, so that locks taken by an auto plan can be released.
+	case command.PlanType, command.ApplyType:
+		// Reviewers need the plan, so it cannot wait for their approval. mu apply checks the merge state
+		// for each project, since not every project requires it. With conflicts, there is no merge of the
+		// latest commit to plan, and the pull request could not be merged after mu apply.
+		if pr.HasConflicts() {
+			return a.checkMergeable(ctx, pr, muCmd.Type())
+		}
+	default:
+		if err := a.checkMergeable(ctx, pr, muCmd.Type()); err != nil {
+			return err
+		}
 	}
 	sha := pr.HeadSHA
 
@@ -200,7 +211,7 @@ func (a *App) executeIssueCommentEvent(ctx context.Context, event *github.IssueC
 		if err := a.useApplyConditionsOfDefaultBranch(ctx, pr, cfg); err != nil {
 			return err
 		}
-		return a.executeTerraformApply(ctx, prNum, sha, cfg, cmd)
+		return a.executeTerraformApply(ctx, pr, cfg, cmd)
 	case *command.Unlock:
 		return a.executeUnlock(ctx, prNum, cfg, cmd)
 	case *command.Help:
@@ -232,6 +243,49 @@ func (a *App) checkCommenter(ctx context.Context, prNum int, login string, comma
 		return err
 	}
 	return fmt.Errorf("%w: %q", errNoWriteAccess, login)
+}
+
+// checkMergeable returns an error, and explains it in a comment, when GitHub does not allow merging pr.
+// The statuses that mu apply sets do not count: a branch protection rule can require them, and only
+// mu apply can complete them.
+func (a *App) checkMergeable(ctx context.Context, pr *github.PullRequest, commandType command.Type) error {
+	if pr.IsMergeable() {
+		return nil
+	}
+	var reasons []string
+	switch pr.MergeableState {
+	case "blocked":
+		blockers, err := a.github.MergeBlockers(ctx, pr.Number, pr.HeadSHA, isApplyStatus)
+		if err != nil {
+			return fmt.Errorf("find out why merging the pull request is blocked: %w", err)
+		}
+		if len(blockers) == 0 {
+			return nil
+		}
+		reasons = blockers
+	case "dirty":
+		reasons = []string{"it has conflicts with the base branch"}
+	case "behind":
+		reasons = []string{"it is not up to date with the base branch"}
+	case "draft":
+		reasons = []string{"it is a draft"}
+	case "unknown":
+		reasons = []string{"GitHub is still checking whether it can be merged. Please try again in a moment"}
+	default:
+		reasons = []string{fmt.Sprintf("its merge state is `%s`", pr.MergeableState)}
+	}
+
+	// The next plan or apply hides the comment.
+	meta := muApplyMeta
+	if commandType == command.PlanType {
+		meta = muPlanMeta
+	}
+	msg := fmt.Sprintf("%s\n:x: `mu %s` was not run, because the pull request cannot be merged:\n\n- %s\n",
+		meta, commandType, strings.Join(reasons, "\n- "))
+	if err := a.github.CreateIssueComment(ctx, pr.Number, msg); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %s: %s", errNotMergeable, pr.MergeableState, strings.Join(reasons, ", "))
 }
 
 // checkCheckedOutCommit returns an error, and explains it in a comment, when the code that is

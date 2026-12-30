@@ -15,7 +15,7 @@ var (
 	errPanicOccurred      = errors.New("panic occurred")
 	errMultipleLockLabels = errors.New("multiple lock labels")
 	errInvalidForceUnlock = errors.New("invalid force unlock")
-	errNotMergeable       = errors.New("conflict")
+	errNotMergeable       = errors.New("the pull request cannot be merged")
 	errNoWriteAccess      = errors.New("write access is required")
 	errOutdatedCheckout   = errors.New("the latest commit is not checked out")
 	errNoDefaultConfig    = errors.New("the default branch has no config file")

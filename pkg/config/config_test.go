@@ -1,8 +1,10 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -587,6 +589,53 @@ func TestConfig_UseApplyOf(t *testing.T) {
 			cfg := &Config{Projects: []*Project{tt.project}}
 			cfg.UseApplyOf(&Config{Projects: tt.trusted})
 			assert.Equal(t, tt.expect, cfg.Projects[0].Apply.GetRequireApprovals())
+		})
+	}
+}
+
+func TestConfig_UseApplyOf_requireMergeable(t *testing.T) {
+	t.Parallel()
+	const project = `
+  - name: %s
+    dir: infra/%s
+    plan: {paths: ["*.tf"]}
+`
+	const notRequired = "    apply: {require_mergeable: false}\n"
+	parse := func(t *testing.T, projects ...string) *Config {
+		t.Helper()
+		cfg, err := Parse([]byte("version: 1\nprojects:" + strings.Join(projects, "")))
+		require.NoError(t, err)
+		require.NoError(t, cfg.Validate())
+		return cfg
+	}
+	prod, dev := fmt.Sprintf(project, "prod", "prod"), fmt.Sprintf(project, "dev", "dev")
+	tests := []struct {
+		name string
+		// checkedOut has the project of the pull request, and trusted those of the default branch.
+		checkedOut, trusted *Config
+		expect              bool
+	}{
+		{name: "required by default", checkedOut: parse(t, dev), trusted: parse(t, dev), expect: true},
+		{name: "the pull request turns it off", checkedOut: parse(t, dev+notRequired), trusted: parse(t, dev), expect: true},
+		{name: "turned off on the default branch", checkedOut: parse(t, dev), trusted: parse(t, dev+notRequired), expect: false},
+		{
+			name:       "a new project, required by another one",
+			checkedOut: parse(t, dev+notRequired), trusted: parse(t, prod), expect: true,
+		},
+		{
+			name:       "a new project, required by none",
+			checkedOut: parse(t, dev+notRequired), trusted: parse(t, prod+notRequired), expect: false,
+		},
+		{
+			name:       "a new project that requires it itself",
+			checkedOut: parse(t, dev), trusted: parse(t, prod+notRequired), expect: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tt.checkedOut.UseApplyOf(tt.trusted)
+			assert.Equal(t, tt.expect, tt.checkedOut.Projects[0].Apply.GetRequireMergeable())
 		})
 	}
 }
