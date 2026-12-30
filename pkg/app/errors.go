@@ -16,6 +16,7 @@ var (
 	errMultipleLockLabels = errors.New("multiple lock labels")
 	errInvalidForceUnlock = errors.New("invalid force unlock")
 	errNotMergeable       = errors.New("conflict")
+	errOutdatedCheckout   = errors.New("the latest commit is not checked out")
 	// errPlanFileEncrypted is returned when an encrypted plan file is applied without the key.
 	errPlanFileEncrypted = errors.New("plan file is encrypted")
 	// errPlanFileNotEncrypted is returned when a plain plan file is applied while plan files
