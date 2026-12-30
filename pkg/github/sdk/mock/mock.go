@@ -338,6 +338,22 @@ func (mr *MockRepositoriesMockRecorder) GetContents(ctx, owner, repo, path, opts
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetContents", reflect.TypeOf((*MockRepositories)(nil).GetContents), ctx, owner, repo, path, opts)
 }
 
+// GetPermissionLevel mocks base method.
+func (m *MockRepositories) GetPermissionLevel(ctx context.Context, owner, repo, user string) (*github.RepositoryPermissionLevel, *github.Response, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetPermissionLevel", ctx, owner, repo, user)
+	ret0, _ := ret[0].(*github.RepositoryPermissionLevel)
+	ret1, _ := ret[1].(*github.Response)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// GetPermissionLevel indicates an expected call of GetPermissionLevel.
+func (mr *MockRepositoriesMockRecorder) GetPermissionLevel(ctx, owner, repo, user any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetPermissionLevel", reflect.TypeOf((*MockRepositories)(nil).GetPermissionLevel), ctx, owner, repo, user)
+}
+
 // MockReactions is a mock of Reactions interface.
 type MockReactions struct {
 	ctrl     *gomock.Controller

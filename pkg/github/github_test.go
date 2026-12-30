@@ -1491,6 +1491,47 @@ func TestGithub_GetFile(t *testing.T) {
 	}
 }
 
+func TestGithub_CanPush(t *testing.T) {
+	t.Parallel()
+	level := func(permission string) *githubv3.RepositoryPermissionLevel {
+		return &githubv3.RepositoryPermissionLevel{Permission: new(permission)}
+	}
+	tests := []struct {
+		name      string
+		level     *githubv3.RepositoryPermissionLevel
+		err       error
+		expect    bool
+		expectErr error
+	}{
+		{name: "admin", level: level("admin"), expect: true},
+		{name: "write", level: level("write"), expect: true},
+		{name: "read, as everyone in a public repository", level: level("read")},
+		{name: "none, as the bot of a GitHub App", level: level("none")},
+		{name: "no permission in the response", level: &githubv3.RepositoryPermissionLevel{}},
+		{name: "not a user", err: &githubv3.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}}},
+		{name: "failure", err: assert.AnError, expectErr: assert.AnError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newMock(gomock.NewController(t))
+			ctx := context.Background()
+			m.repositories.EXPECT().GetPermissionLevel(ctx, "test-owner", "test-repo", "alice").Return(tt.level, nil, tt.err)
+
+			canPush, err := newTestGithub(m).CanPush(ctx, "alice")
+			require.ErrorIs(t, err, tt.expectErr)
+			assert.Equal(t, tt.expect, canPush)
+		})
+	}
+
+	t.Run("a comment without an author", func(t *testing.T) {
+		t.Parallel()
+		canPush, err := newTestGithub(newMock(gomock.NewController(t))).CanPush(context.Background(), "")
+		require.NoError(t, err)
+		assert.False(t, canPush)
+	})
+}
+
 // thisRepositoryRun is the workflow run of an artifact that this repository's own code uploaded.
 var thisRepositoryRun = &githubv3.ArtifactWorkflowRun{
 	ID:               new(int64(1)),

@@ -73,6 +73,20 @@ func newTestPullRequest(mergeableState string, labels ...string) *github.PullReq
 	return pr
 }
 
+// testCommenter is the author of the comments that newTestComment returns.
+const testCommenter = "alice"
+
+// newTestComment returns the event for a new comment on pull request #1.
+func newTestComment(body string) *github.IssueCommentEvent {
+	return &github.IssueCommentEvent{IssueCommentEvent: githubv3.IssueCommentEvent{
+		Action: new(github.Created),
+		Issue:  &githubv3.Issue{Number: new(1)},
+		Comment: &githubv3.IssueComment{
+			ID: new(int64(10)), Body: new(body), User: &githubv3.User{Login: new(testCommenter)},
+		},
+	}}
+}
+
 // expectUnlocked expects unlock to release the lock of project held by pull request #1.
 func expectUnlocked(ctx context.Context, m *mock, project string) {
 	label := "mu_lock_" + project
@@ -182,13 +196,6 @@ projects:
       paths: ["*.tf"]
 `
 	require.NoError(t, os.WriteFile(configPath, []byte(configYAML), 0o600))
-	newEvent := func(body string) *github.IssueCommentEvent {
-		return &github.IssueCommentEvent{IssueCommentEvent: githubv3.IssueCommentEvent{
-			Action:  new(github.Created),
-			Issue:   &githubv3.Issue{Number: new(1)},
-			Comment: &githubv3.IssueComment{ID: new(int64(10)), Body: new(body)},
-		}}
-	}
 
 	t.Run("mu unlock runs on a pull request waiting for reviews", func(t *testing.T) {
 		t.Parallel()
@@ -197,6 +204,7 @@ projects:
 		app.configPath = configPath
 		app.allowCommands = []string{"plan", "unlock"}
 		ctx := context.Background()
+		m.github.EXPECT().CanPush(ctx, testCommenter).Return(true, nil)
 		// Fetched once for the mergeable check and once by executeUnlock.
 		m.github.EXPECT().GetPullRequest(ctx, 1).Return(newTestPullRequest("blocked", "mu_lock_prod"), nil).Times(2)
 		m.github.EXPECT().ListFiles(ctx, 1).Return([]string{"README.md"}, nil)
@@ -204,7 +212,7 @@ projects:
 		expectPlansDeleted(ctx, m, "mu_prod__1")
 		m.github.EXPECT().DeleteLabel(ctx, "mu_in_progress_1").Return(nil)
 
-		require.NoError(t, app.executeIssueCommentEvent(ctx, newEvent("mu unlock")))
+		require.NoError(t, app.executeIssueCommentEvent(ctx, newTestComment("mu unlock")))
 	})
 
 	t.Run("mu plan does not run on a pull request waiting for reviews", func(t *testing.T) {
@@ -214,9 +222,10 @@ projects:
 		app.configPath = configPath
 		app.allowCommands = []string{"plan", "unlock"}
 		ctx := context.Background()
+		m.github.EXPECT().CanPush(ctx, testCommenter).Return(true, nil)
 		m.github.EXPECT().GetPullRequest(ctx, 1).Return(newTestPullRequest("blocked", "mu_lock_prod"), nil)
 
-		require.ErrorIs(t, app.executeIssueCommentEvent(ctx, newEvent("mu plan")), errNotMergeable)
+		require.ErrorIs(t, app.executeIssueCommentEvent(ctx, newTestComment("mu plan")), errNotMergeable)
 	})
 }
 
@@ -305,6 +314,7 @@ func TestApp_executeIssueCommentEvent_checkedOutCommit(t *testing.T) {
 			if tt.command == "mu apply" {
 				m.github.EXPECT().GetFile(ctx, "mu.yaml", "main").Return([]byte(configYAML), nil)
 			}
+			m.github.EXPECT().CanPush(ctx, testCommenter).Return(true, nil)
 			m.github.EXPECT().GetPullRequest(ctx, 1).Return(pr, nil)
 			if tt.outdated {
 				m.github.EXPECT().CreateIssueComment(ctx, 1, gomock.Cond(func(body string) bool {
@@ -316,11 +326,7 @@ func TestApp_executeIssueCommentEvent_checkedOutCommit(t *testing.T) {
 				m.github.EXPECT().CreateLabel(ctx, "mu_in_progress_1", "commit: "+latest, "").Return(assert.AnError)
 			}
 
-			err := app.executeIssueCommentEvent(ctx, &github.IssueCommentEvent{IssueCommentEvent: githubv3.IssueCommentEvent{
-				Action:  new(github.Created),
-				Issue:   &githubv3.Issue{Number: new(1)},
-				Comment: &githubv3.IssueComment{ID: new(int64(10)), Body: new(tt.command)},
-			}})
+			err := app.executeIssueCommentEvent(ctx, newTestComment(tt.command))
 			if tt.outdated {
 				require.ErrorIs(t, err, errOutdatedCheckout)
 				return
@@ -416,6 +422,7 @@ projects:
 			require.NoError(t, os.WriteFile(app.configPath, []byte(tt.checkedOut), 0o600))
 			ctx := context.Background()
 
+			m.github.EXPECT().CanPush(ctx, testCommenter).Return(true, nil)
 			m.github.EXPECT().GetPullRequest(ctx, 1).Return(newTestPullRequest("clean"), nil)
 			m.github.EXPECT().GetFile(ctx, ".github/mu.yaml", "main").Return([]byte(tt.trusted), tt.trustedErr)
 			// Terraform is not expected to run, and no plan to be downloaded.
@@ -434,11 +441,7 @@ projects:
 					return nil
 				}).AnyTimes()
 
-			err := app.executeIssueCommentEvent(ctx, &github.IssueCommentEvent{IssueCommentEvent: githubv3.IssueCommentEvent{
-				Action:  new(github.Created),
-				Issue:   &githubv3.Issue{Number: new(1)},
-				Comment: &githubv3.IssueComment{ID: new(int64(10)), Body: new("mu apply")},
-			}})
+			err := app.executeIssueCommentEvent(ctx, newTestComment("mu apply"))
 			require.ErrorIs(t, err, tt.err)
 			if tt.comment == "" {
 				assert.Empty(t, comments)
@@ -473,4 +476,55 @@ func TestApp_configPathInRepo(t *testing.T) {
 			assert.Equal(t, tt.expect, path)
 		})
 	}
+}
+
+func TestApp_executeIssueCommentEvent_writeAccess(t *testing.T) {
+	t.Parallel()
+	newApp := func(t *testing.T) (*App, *mock) {
+		app, m := newTestAppAndMock(gomock.NewController(t))
+		app.allowCommands = []string{"plan", "apply", "unlock", "import"}
+		app.emojiReaction = "+1"
+		return app, m
+	}
+
+	// state is not in allowCommands, which is no reason to answer more than the others get.
+	for _, cmd := range []string{"plan", "apply", "unlock", "import", "state"} {
+		t.Run("mu "+cmd+" does not run without write access", func(t *testing.T) {
+			t.Parallel()
+			app, m := newApp(t)
+			ctx := context.Background()
+			m.github.EXPECT().CanPush(ctx, testCommenter).Return(false, nil)
+			// Nothing else is expected, not even the reaction.
+			m.github.EXPECT().CreateIssueComment(ctx, 1,
+				":x: `mu "+cmd+"` was not run, because `alice` does not have write access to this repository.").Return(nil)
+
+			body := map[string]string{"import": "mu import addr id", "state": "mu state rm addr"}[cmd]
+			if body == "" {
+				body = "mu " + cmd
+			}
+			require.ErrorIs(t, app.executeIssueCommentEvent(ctx, newTestComment(body)), errNoWriteAccess)
+		})
+	}
+
+	t.Run("nothing runs when the access cannot be checked", func(t *testing.T) {
+		t.Parallel()
+		app, m := newApp(t)
+		ctx := context.Background()
+		m.github.EXPECT().CanPush(ctx, testCommenter).Return(false, assert.AnError)
+
+		require.ErrorIs(t, app.executeIssueCommentEvent(ctx, newTestComment("mu apply")), assert.AnError)
+	})
+
+	t.Run("mu help runs for everyone", func(t *testing.T) {
+		t.Parallel()
+		app, m := newApp(t)
+		app.configPath = filepath.Join(t.TempDir(), "mu.yaml")
+		require.NoError(t, os.WriteFile(app.configPath, []byte("version: 1\nprojects: []\n"), 0o600))
+		ctx := context.Background()
+		m.github.EXPECT().CreateIssueCommentReaction(ctx, int64(10), "+1").Return(nil)
+		m.github.EXPECT().GetPullRequest(ctx, 1).Return(newTestPullRequest("clean"), nil)
+		m.github.EXPECT().CreateIssueComment(ctx, 1, app.helpMessage()).Return(nil)
+
+		require.NoError(t, app.executeIssueCommentEvent(ctx, newTestComment("mu help")))
+	})
 }
