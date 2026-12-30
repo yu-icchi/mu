@@ -24,7 +24,7 @@ const (
 )
 
 //go:generate mkdir -p mock
-//go:generate mockgen -source=github.go -package=mock -destination=mock/mock.go Github
+//go:generate go tool mockgen -source=github.go -package=mock -destination=mock/mock.go Github
 
 type Github interface {
 	CreateIssueComment(ctx context.Context, number int, body string) error

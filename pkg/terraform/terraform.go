@@ -15,7 +15,7 @@ import (
 )
 
 //go:generate mkdir -p mock
-//go:generate mockgen -source=terraform.go -package=mock -destination=mock/mock.go
+//go:generate go tool mockgen -source=terraform.go -package=mock -destination=mock/mock.go
 
 type Terraform interface {
 	Setup(ctx context.Context) error
