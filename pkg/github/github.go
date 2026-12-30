@@ -44,6 +44,7 @@ type Github interface {
 	MultiGetArtifactsByNames(ctx context.Context, names []string) (Artifacts, error)
 	DownloadArtifact(ctx context.Context, id int64, file io.Writer) error
 	DeleteArtifactsByNames(ctx context.Context, names []string) error
+	DeleteArtifacts(ctx context.Context, match func(name string) bool) error
 	Event() (Event, error)
 }
 
@@ -616,7 +617,7 @@ func (g *github) MultiGetArtifactsByNames(ctx context.Context, names []string) (
 	var page int
 	ret := make(Artifacts, len(names))
 	for {
-		artifacts, nextPage, err := g.listArtifacts(ctx, page)
+		artifacts, nextPage, err := g.listArtifacts(ctx, "", page)
 		if err != nil {
 			return nil, err
 		}
@@ -667,12 +668,16 @@ func uploadedByThisRepository(artifact *githubv3.Artifact) bool {
 	return run.GetRepositoryID() == run.GetHeadRepositoryID()
 }
 
-func (g *github) listArtifacts(ctx context.Context, page int) ([]*githubv3.Artifact, int, error) {
+// listArtifacts returns a page of the artifacts named name, or of all artifacts when name is "".
+func (g *github) listArtifacts(ctx context.Context, name string, page int) ([]*githubv3.Artifact, int, error) {
 	opts := &githubv3.ListArtifactsOptions{
 		ListOptions: githubv3.ListOptions{
 			Page:    page,
 			PerPage: 100,
 		},
+	}
+	if name != "" {
+		opts.Name = new(name)
 	}
 	listArtifacts, resp, err := g.actions.ListArtifacts(ctx, g.owner, g.repo, opts)
 	if err != nil {
@@ -706,25 +711,52 @@ func (g *github) DownloadArtifact(ctx context.Context, id int64, file io.Writer)
 	return err
 }
 
+// DeleteArtifactsByNames deletes the artifacts that have one of names. It asks GitHub only for
+// those, so it is cheap in a repository with many artifacts.
 func (g *github) DeleteArtifactsByNames(ctx context.Context, names []string) error {
-	var page int
+	for _, name := range names {
+		if err := g.deleteArtifacts(ctx, name, func(s string) bool { return s == name }); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeleteArtifacts deletes the artifacts whose name match accepts. It goes through all artifacts
+// of the repository, since GitHub finds artifacts only by their exact name.
+func (g *github) DeleteArtifacts(ctx context.Context, match func(name string) bool) error {
+	return g.deleteArtifacts(ctx, "", match)
+}
+
+// deleteArtifacts deletes the artifacts that listArtifacts returns for name and match accepts.
+func (g *github) deleteArtifacts(ctx context.Context, name string, match func(name string) bool) error {
+	// List every page before deleting anything: a deletion moves the artifacts after it to
+	// earlier pages, and those that move to a page that was already read would be missed.
+	var (
+		page int
+		ids  []int64
+	)
 	for {
-		artifacts, nextPage, err := g.listArtifacts(ctx, page)
+		artifacts, nextPage, err := g.listArtifacts(ctx, name, page)
 		if err != nil {
 			return err
 		}
 		for _, artifact := range artifacts {
-			if !slices.Contains(names, artifact.GetName()) {
-				continue
-			}
-			if _, err := g.actions.DeleteArtifact(ctx, g.owner, g.repo, artifact.GetID()); err != nil {
-				return err
+			// An artifact is listed twice when another one is uploaded in the meantime.
+			if id := artifact.GetID(); match(artifact.GetName()) && !slices.Contains(ids, id) {
+				ids = append(ids, id)
 			}
 		}
 		if nextPage == 0 {
 			break
 		}
 		page = nextPage
+	}
+	for _, id := range ids {
+		// It may be gone already, for example because it expired.
+		if _, err := g.actions.DeleteArtifact(ctx, g.owner, g.repo, id); err != nil && !IsErrNotFound(err) {
+			return err
+		}
 	}
 	return nil
 }

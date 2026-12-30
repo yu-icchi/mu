@@ -24,7 +24,7 @@ mu plans your Terraform changes when a pull request is opened, posts the plan as
 
 - **Auto plan**: runs `terraform plan` for the projects whose files changed, each time the pull request is opened or updated.
 - **Comment commands**: `mu plan`, `mu apply`, `mu unlock`, `mu import`, `mu state rm` and `mu help` from pull request comments.
-- **Apply what was reviewed**: the plan file is saved as an Actions artifact, and `mu apply` applies that file instead of planning again.
+- **Apply what was reviewed**: the plan file is saved as an Actions artifact, and `mu apply` applies that file instead of planning again. It applies only plans of the latest commit of the pull request.
 - **Project locks**: while a pull request holds a project, other pull requests cannot plan or apply it.
 - **Readable results**: plan and apply results are posted as comments with a colored diff. Outdated result comments are minimized, and long output is split across several comments.
 - **Commit statuses** per project and command, and the full Terraform log in the job summary.
@@ -53,7 +53,7 @@ mu plans your Terraform changes when a pull request is opened, posts the plan as
 
 1. When a pull request is opened, reopened or receives new commits, mu finds the projects in the [configuration file](#configuration-file) that have `plan.auto: true` and whose `plan.paths` match the changed files, and runs `terraform init` and `terraform plan` for each.
 2. Each plan is posted as a pull request comment, the plan file is uploaded as an Actions artifact, and the project is locked to this pull request.
-3. Comment `mu apply` to apply the saved plan files. On success, they are deleted.
+3. Comment `mu apply` to apply the saved plan files of the latest commit. On success, they are deleted.
 4. When the pull request is closed (merged or not), mu releases its locks and deletes the plan files that are left.
 
 You can also run `mu plan` from a comment at any time, for example for projects without `plan.auto`, or to pass extra variables.
@@ -102,7 +102,7 @@ jobs:
       pull-requests: write
       issues: write
       statuses: write # commit statuses
-      actions: write # download and delete plan artifacts
+      actions: write # find, download and delete plan artifacts, also for `mu plan`
     steps:
       - name: "Checkout pull_request"
         if: github.event_name == 'pull_request'
@@ -265,7 +265,9 @@ mu plan -p production -- -destroy
 mu plan -w staging
 ```
 
-Runs `terraform init` and `terraform plan` and saves the plan file as an artifact, replacing an earlier plan of the same project in this pull request.
+Runs `terraform init` and `terraform plan` and saves the plan file as an artifact named after the project and the commit. It replaces an earlier plan of the same project and commit.
+
+When several projects are planned and one fails, mu still plans the others and saves their plans, and then fails the job. This also applies to auto plans.
 
 Terraform flags after `--`:
 
@@ -275,7 +277,7 @@ Terraform flags after `--`:
 | `-var-file FILE` | Added after the `terraform.var_files` of the project, relative to `dir`. Can be repeated. |
 | `-destroy` | Create a destroy plan. |
 
-Projects with `plan.auto: true` are planned again on every push. For other projects, run `mu plan` again after pushing new commits, since `mu apply` applies the last saved plan.
+Projects with `plan.auto: true` are planned again on every push. For other projects, run `mu plan` again after pushing new commits, since `mu apply` does not apply plans of earlier commits.
 
 ### `mu apply`
 
@@ -285,9 +287,9 @@ mu apply -p production
 mu apply -w staging
 ```
 
-For each target project, mu checks the required approvals, downloads the saved plan file and runs `terraform apply` with it. If there is no saved plan, for example because it was already applied, mu asks you to run `mu plan` again.
+For each target project, mu checks the required approvals, downloads the saved plan file and runs `terraform apply` with it. Only plans of the latest commit of the pull request are applied. If there is none, for example because new commits were pushed after the plan or because it was already applied, mu asks you to run `mu plan`. If only some of the projects have one, mu applies those and comments which projects it skipped.
 
-Projects are applied one by one, and mu stops at the first failure. When all of them succeed, their plan files are deleted.
+Projects are applied one by one, and mu stops at the first failure. The plan files of the projects that were applied are deleted. Those of the others are kept, so `mu apply` can go on with them once the problem is solved. If Terraform reports that a saved plan is stale, because the failed apply already changed something, run `mu plan` again.
 
 The lock is kept after the apply and released when the pull request is closed. Merge the pull request after applying, or run `mu unlock` if you do not merge it.
 
@@ -318,7 +320,7 @@ Runs `terraform import ADDRESS ID` in one project. Requirements:
 
 - `import` is listed in `allow_commands`.
 - Exactly one project is targeted. Use `-p` when several match.
-- The project has a saved plan, so run `mu plan` first.
+- The project has a saved plan of the latest commit, so run `mu plan` first.
 
 `-var` and `-var-file` after `--` work as in `mu plan`. The state changes, so the saved plan is deleted afterwards. Run `mu plan` again before `mu apply`.
 
@@ -434,7 +436,7 @@ The run log shows `plan file encryption: enabled` when mu picked up the key.
 
 How it works:
 
-- After `terraform plan`, mu encrypts the plan file into `<project>_<workspace>_<number>.tfplan.age`, deletes the plain plan file, and uploads only the encrypted one. The artifact name does not change.
+- After `terraform plan`, mu encrypts the plan file into `<project>_<workspace>_<number>.tfplan.age`, deletes the plain plan file, and uploads only the encrypted one. The artifact name is the same as without encryption.
 - `mu apply` decrypts the downloaded file, applies it, and then deletes both the encrypted and the decrypted file.
 - The encryption is authenticated. A plan file encrypted with another key, or changed after `mu plan`, is not applied. While the key is set, `mu apply` also refuses plan files that are not encrypted, so the plan that is applied is always one that mu encrypted with this key.
 - mu removes `MU_PLAN_ENCRYPTION_KEY` from its environment when it starts, so Terraform, providers and the pull request's code do not inherit it. For the same reason, the [configuration file](#environment-variables) cannot reference it.
@@ -481,7 +483,7 @@ Limits:
 
 - **Who can run commands.** `issue_comment` workflows run with your repository's secrets and a write token, and mu runs Terraform on the pull request's code. Terraform can run arbitrary code during `plan` (providers, external data sources), so anyone who can trigger mu can use your credentials. In public repositories, limit comment commands to trusted users as the [workflow](#workflow) above does with `author_association`, and read pull requests from forks before commenting `mu plan` on them.
 - **Terraform output can contain secrets.** Plan and apply output goes to pull request comments, the job summary and the job log, which everyone with read access to the repository can see. Mark secrets as sensitive in Terraform, and [mask](#masking-sensitive-values) known values as a safety net.
-- **Plan files contain sensitive values.** Plan files can include secrets in plain text, and Actions artifacts can be downloaded by anyone with read access to the repository. Set `MU_PLAN_ENCRYPTION_KEY` to [encrypt them](#encrypting-plan-files). mu deletes a plan file when it is applied, when `mu unlock` runs and when the pull request is closed. Other plan files expire after `plan_retention_days` (7 by default).
+- **Plan files contain sensitive values.** Plan files can include secrets in plain text, and Actions artifacts can be downloaded by anyone with read access to the repository. Set `MU_PLAN_ENCRYPTION_KEY` to [encrypt them](#encrypting-plan-files). mu deletes a plan file when it is applied, when `mu unlock` runs and when the pull request is closed. Until then, the plan files of earlier commits are kept too, although `mu apply` does not use them. Other plan files expire after `plan_retention_days` (7 by default).
 - **Only plan files from your own repository are applied.** Workflow runs for pull requests from forks run the fork's workflow files and can upload artifacts into your repository under any name, including the name of another pull request's plan file. `mu apply` ignores artifacts uploaded by runs whose head repository is not your repository. If a private repository sends write tokens to workflows from forks, plan pull requests from forks with the `mu plan` comment before `mu apply`. People with write access can still upload artifacts from their branches; [encrypting plan files](#encrypting-plan-files) also rejects plan files that were not made with your key.
 - **Approvals.** Anyone can approve a pull request in a public repository, so `apply.require_approvals` counts only reviewers with write access. An approval also stops counting when new commits are pushed, so that every applied change has been seen.
 - **The GitHub token stays with mu.** mu removes `github_token` and `MU_PLAN_ENCRYPTION_KEY` from its environment when it starts, so Terraform and the pull request's code do not inherit them. Other secrets you pass to the step, such as cloud credentials, are still visible to them.
@@ -501,7 +503,7 @@ Limits:
 | The job fails with `conflict: <state>` | Comment commands other than `mu unlock` run only when GitHub reports the pull request as mergeable (merge state `clean`, `unstable` or `has_hooks`). Resolve conflicts (`dirty`), update the branch (`behind`), mark a draft ready for review (`draft`), or satisfy required reviews and checks (`blocked`). `unknown` means GitHub is still computing the state, so retry a moment later. |
 | `This project is currently locked by PR: #N` | Another pull request holds the [project lock](#project-lock). Finish or close it, run `mu unlock` there, or delete the `mu_lock_<project>` label. |
 | `The operation was canceled because #N is currently in progress` | Another mu command is running on this pull request. If none is running, delete the `mu_in_progress_<number>` label or comment `mu unlock`. |
-| `The plan file for the ... project is not in the Actions Artifacts` | The plan was already applied, removed by `mu unlock` or `mu import`, or has expired. Run `mu plan` again. |
+| `There is no saved plan of the latest commit` | New commits were pushed after the plan, the plan failed, or it was already applied, removed by `mu unlock` or `mu import`, or has expired. Plans saved by mu v0.0.12 or earlier are not found either. Run `mu plan`. |
 | `The plan file for the ... project is encrypted, but MU_PLAN_ENCRYPTION_KEY is not set` | The plan was made with [encryption](#encrypting-plan-files), but the run that applies it has no key, for example because the secret is not passed to this workflow or the key was removed. Pass the key, or run `mu plan` again. |
 | `The plan file for the ... project is not encrypted, but MU_PLAN_ENCRYPTION_KEY is set` | The plan was made before the key was set. Run `mu plan` again. |
 | `Could not decrypt the plan file for the ... project` | The plan was encrypted with another key, for example before the key was changed, or the artifact was changed after `mu plan`. Run `mu plan` again. |

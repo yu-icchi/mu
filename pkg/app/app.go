@@ -122,14 +122,12 @@ func (a *App) executePullRequestEvent(ctx context.Context, event *github.PullReq
 	}
 
 	prNum := event.Number()
-	pr, err := a.github.GetPullRequest(ctx, prNum)
-	if err != nil {
-		return err
-	}
 	if eventAction == github.Closed {
 		return a.executeUnlock(ctx, prNum, cfg, &command.Unlock{})
 	}
-	return a.executeTerraformAutoPlan(ctx, prNum, pr.HeadSHA, cfg)
+	// The event has the commit that the workflow checked out. The pull request itself may have
+	// newer commits by now, and this plan must not pass for a plan of those.
+	return a.executeTerraformAutoPlan(ctx, prNum, event.HeadSHA(), cfg)
 }
 
 func (a *App) executeIssueCommentEvent(ctx context.Context, event *github.IssueCommentEvent) error {
@@ -222,7 +220,6 @@ func (a *App) executeUnlock(ctx context.Context, prNum int, cfg *config.Config, 
 		return errInvalidForceUnlock
 	}
 
-	artifactNames := make([]string, 0, len(projects))
 	for _, project := range projects {
 		if len(projects) == 1 && cmd.ForceUnlockID != "" {
 			if err := a.tfForceUnlock(ctx, prNum, project, cmd); err != nil {
@@ -232,11 +229,10 @@ func (a *App) executeUnlock(ctx context.Context, prNum int, cfg *config.Config, 
 		if err := a.unlock(ctx, project.Name, pr); err != nil {
 			return err
 		}
-		artifactNames = append(artifactNames, a.genArtifactName(project.Name, project.Workspace, prNum))
 	}
 
-	if len(artifactNames) > 0 {
-		if err := a.github.DeleteArtifactsByNames(ctx, artifactNames); err != nil {
+	if len(projects) > 0 {
+		if err := a.github.DeleteArtifacts(ctx, a.matchPlanArtifacts(projects, prNum)); err != nil {
 			return err
 		}
 	}

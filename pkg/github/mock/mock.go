@@ -112,6 +112,20 @@ func (mr *MockGithubMockRecorder) CreateLabel(ctx, name, description, color any)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateLabel", reflect.TypeOf((*MockGithub)(nil).CreateLabel), ctx, name, description, color)
 }
 
+// DeleteArtifacts mocks base method.
+func (m *MockGithub) DeleteArtifacts(ctx context.Context, match func(string) bool) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteArtifacts", ctx, match)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteArtifacts indicates an expected call of DeleteArtifacts.
+func (mr *MockGithubMockRecorder) DeleteArtifacts(ctx, match any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteArtifacts", reflect.TypeOf((*MockGithub)(nil).DeleteArtifacts), ctx, match)
+}
+
 // DeleteArtifactsByNames mocks base method.
 func (m *MockGithub) DeleteArtifactsByNames(ctx context.Context, names []string) error {
 	m.ctrl.T.Helper()

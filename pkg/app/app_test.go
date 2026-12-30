@@ -5,9 +5,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	githubv3 "github.com/google/go-github/v93/github"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
@@ -77,6 +80,26 @@ func expectUnlocked(ctx context.Context, m *mock, project string) {
 	m.github.EXPECT().CreateIssueComment(ctx, 1, ":unlock: Unlocked the `"+project+"` project").Return(nil)
 }
 
+// testCommits are commits that pull request #1 had one after the other.
+var testCommits = []string{strings.Repeat("a1", 20), strings.Repeat("b2", 20)}
+
+// expectPlansDeleted expects the plans of every commit to be deleted for baseNames, the names of
+// their artifacts without the commit, and no other plans.
+func expectPlansDeleted(ctx context.Context, m *mock, baseNames ...string) {
+	var saved, expect []string
+	for _, base := range []string{"mu_prod__1", "mu_staging_staging_1", "mu_dev_dev_1"} {
+		names := []string{base, base + "_" + testCommits[0], base + "_" + testCommits[1]}
+		saved = append(saved, names...)
+		if slices.Contains(baseNames, base) {
+			expect = append(expect, names...)
+		}
+	}
+	m.github.EXPECT().DeleteArtifacts(ctx, gomock.Cond(func(match func(string) bool) bool {
+		deleted := slices.DeleteFunc(slices.Clone(saved), func(name string) bool { return !match(name) })
+		return slices.Equal(expect, deleted)
+	})).Return(nil)
+}
+
 func TestApp_executeUnlock(t *testing.T) {
 	t.Parallel()
 	cfg := &config.Config{
@@ -101,7 +124,7 @@ func TestApp_executeUnlock(t *testing.T) {
 				m.github.EXPECT().ListFiles(ctx, 1).Return([]string{"infra/prod/main.tf", "infra/dev/sub/main.tf"}, nil)
 				// prod matches the changed files but is not locked by this pull request.
 				expectUnlocked(ctx, m, "dev")
-				m.github.EXPECT().DeleteArtifactsByNames(ctx, []string{"mu_prod__1", "mu_dev_dev_1"}).Return(nil)
+				expectPlansDeleted(ctx, m, "mu_prod__1", "mu_dev_dev_1")
 			},
 		},
 		{
@@ -119,7 +142,7 @@ func TestApp_executeUnlock(t *testing.T) {
 			prepare: func(ctx context.Context, m *mock) {
 				m.github.EXPECT().ListFiles(ctx, 1).Return([]string{"README.md"}, nil)
 				expectUnlocked(ctx, m, "staging")
-				m.github.EXPECT().DeleteArtifactsByNames(ctx, []string{"mu_staging_staging_1"}).Return(nil)
+				expectPlansDeleted(ctx, m, "mu_staging_staging_1")
 			},
 		},
 		{
@@ -128,7 +151,7 @@ func TestApp_executeUnlock(t *testing.T) {
 			pr:   newTestPullRequest("clean", "mu_lock_prod", "mu_lock_dev"),
 			prepare: func(ctx context.Context, m *mock) {
 				expectUnlocked(ctx, m, "prod")
-				m.github.EXPECT().DeleteArtifactsByNames(ctx, []string{"mu_prod__1"}).Return(nil)
+				expectPlansDeleted(ctx, m, "mu_prod__1")
 			},
 		},
 	}
@@ -177,7 +200,7 @@ projects:
 		m.github.EXPECT().GetPullRequest(ctx, 1).Return(newTestPullRequest("blocked", "mu_lock_prod"), nil).Times(2)
 		m.github.EXPECT().ListFiles(ctx, 1).Return([]string{"README.md"}, nil)
 		expectUnlocked(ctx, m, "prod")
-		m.github.EXPECT().DeleteArtifactsByNames(ctx, []string{"mu_prod__1"}).Return(nil)
+		expectPlansDeleted(ctx, m, "mu_prod__1")
 		m.github.EXPECT().DeleteLabel(ctx, "mu_in_progress_1").Return(nil)
 
 		require.NoError(t, app.executeIssueCommentEvent(ctx, newEvent("mu unlock")))
@@ -194,4 +217,34 @@ projects:
 
 		require.ErrorIs(t, app.executeIssueCommentEvent(ctx, newEvent("mu plan")), errNotMergeable)
 	})
+}
+
+// Another push may have happened since the event, but the workflow checked out the event's commit.
+func TestApp_executePullRequestEvent_plansCommitOfEvent(t *testing.T) {
+	t.Parallel()
+	app, m := newTestAppAndMock(gomock.NewController(t))
+	app.configPath = filepath.Join(t.TempDir(), "mu.yaml")
+	const configYAML = `version: 1
+projects:
+  - name: prod
+    dir: infra/prod
+    plan:
+      auto: true
+      paths: ["*.tf"]
+`
+	require.NoError(t, os.WriteFile(app.configPath, []byte(configYAML), 0o600))
+	ctx := context.Background()
+	m.github.EXPECT().ListFiles(ctx, 1).Return([]string{"infra/prod/main.tf"}, nil)
+	m.github.EXPECT().CreateLabel(ctx, "mu_in_progress_1", "commit: "+testCommits[0], "").Return(nil)
+	m.github.EXPECT().AddPullRequestLabels(ctx, 1, []string{"mu_in_progress_1"}).Return(nil)
+	// The error ends the run here.
+	m.github.EXPECT().DeleteArtifactsByNames(ctx, []string{"mu_prod__1_" + testCommits[0]}).Return(assert.AnError)
+	m.github.EXPECT().DeleteLabel(ctx, "mu_in_progress_1").Return(nil)
+
+	event := &github.PullRequestEvent{PullRequestEvent: githubv3.PullRequestEvent{
+		Action:      new(github.Synchronize),
+		Number:      new(1),
+		PullRequest: &githubv3.PullRequest{Head: &githubv3.PullRequestBranch{SHA: new(testCommits[0])}},
+	}}
+	require.ErrorIs(t, app.executePullRequestEvent(ctx, event), assert.AnError)
 }

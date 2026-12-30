@@ -1090,23 +1090,22 @@ func TestApp_executeTerraformApply_targets(t *testing.T) {
 			cmd:           &command.Apply{Project: "prod"},
 			files:         []string{"infra/modules/vpc/main.tf"},
 			applied:       "prod",
-			artifactNames: []string{"mu_prod__1"},
+			artifactNames: []string{"mu_prod__1_test-sha"},
 			expectErr:     errNotFoundPlanFile,
 		},
 		{
-			name:          "a project this pull request does not change",
-			cmd:           &command.Apply{Project: "dev"},
-			files:         []string{"infra/prod/main.tf"},
-			applied:       "",
-			artifactNames: []string{"mu_dev_dev_1"},
-			expectErr:     nil,
+			name:      "a project this pull request does not change",
+			cmd:       &command.Apply{Project: "dev"},
+			files:     []string{"infra/prod/main.tf"},
+			applied:   "",
+			expectErr: nil,
 		},
 		{
 			name:          "-w narrows the changed projects to the workspace",
 			cmd:           &command.Apply{Workspace: "staging"},
 			files:         []string{"infra/prod/main.tf", "infra/staging/main.tf"},
 			applied:       "staging",
-			artifactNames: []string{"mu_staging_staging_1"},
+			artifactNames: []string{"mu_staging_staging_1_test-sha"},
 			expectErr:     errNotFoundPlanFile,
 		},
 	}
@@ -1121,10 +1120,10 @@ func TestApp_executeTerraformApply_targets(t *testing.T) {
 			m.github.EXPECT().AddPullRequestLabels(ctx, 1, []string{"mu_in_progress_1"}).Return(nil)
 			m.github.EXPECT().ListFiles(ctx, 1).Return(tt.files, nil)
 			m.github.EXPECT().ListReviews(ctx, 1).Return(github.Reviews{}, nil)
-			m.github.EXPECT().MultiGetArtifactsByNames(ctx, tt.artifactNames).Return(github.Artifacts{}, nil)
 			if tt.applied == "" {
 				m.github.EXPECT().CreateIssueComment(ctx, 1, "The specified project could not be found.").Return(nil)
 			} else {
+				m.github.EXPECT().MultiGetArtifactsByNames(ctx, tt.artifactNames).Return(github.Artifacts{}, nil)
 				// tfApply locks the project, finds no plan file, comments and sets the statuses.
 				m.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_"+tt.applied).Return(&github.PullRequest{Number: 1}, nil)
 				m.github.EXPECT().CreateCommitStatus(ctx, gomock.Any()).Return(nil).Times(2)

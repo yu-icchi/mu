@@ -60,8 +60,8 @@ func (a *App) tfApply(
 	}
 
 	if artifact == nil {
-		const msgTemp = "%s\nThe plan file for the `%s` project is not in the Actions Artifacts. Please run `mu plan` again."
-		if err := a.github.CreateIssueComment(ctx, prNum, fmt.Sprintf(msgTemp, muPlanMeta, projectCfg.Name)); err != nil {
+		const msgTemp = "%s\nThere is no saved plan of the latest commit (%s) for the `%s` project. Please run `mu plan`."
+		if err := a.github.CreateIssueComment(ctx, prNum, fmt.Sprintf(msgTemp, muPlanMeta, sha, projectCfg.Name)); err != nil {
 			return nil, err
 		}
 		return nil, fmt.Errorf("plan file is not found: %s: %w", projectCfg.Name, errNotFoundPlanFile)

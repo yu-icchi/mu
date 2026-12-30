@@ -94,7 +94,8 @@ runs:
         INPUT_PLAN_RETENTION_DAYS: ${{ inputs.plan_retention_days }}
         INPUT_UPLOAD_ARTIFACT_DIR: ./mu-dynamic-upload-artifact-action
         INPUT_UPLOAD_ARTIFACT_VERSION: 4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
-    - if: steps.mu.outputs.upload_artifact == 'true'
+    # Also when mu failed: the plans of the projects that did not fail can be applied.
+    - if: ${{ !cancelled() && steps.mu.outputs.upload_artifact == 'true' }}
       uses: ./mu-dynamic-upload-artifact-action
 branding:
   icon: "terminal"
