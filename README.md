@@ -133,7 +133,7 @@ Notes:
 - For comments, check out `refs/pull/<number>/merge` as above. An `issue_comment` workflow otherwise checks out the default branch. `mu plan` comments fail unless the checked-out commit is the latest commit of the pull request or a merge of it (see [`mu plan`](#mu-plan)).
 - The mu step does nothing for events it does not handle, for example comments that are not mu commands, so the job can run for every comment.
 - Terraform is downloaded from releases.hashicorp.com unless you set `terraform.exec_path`.
-- Use `yu-icchi/mu@v0` to follow the latest `v0.x.y` release, or pin an exact tag such as `yu-icchi/mu@v0.0.13` or a commit SHA.
+- Use `yu-icchi/mu@v0` to follow the latest `v0.x.y` release, or pin an exact tag such as `yu-icchi/mu@v0.0.14` or a commit SHA.
 
 ## Configuration file
 
@@ -532,7 +532,7 @@ Limits:
 - **Approvals.** Anyone can approve a pull request in a public repository, so `apply.require_approvals` counts only reviewers with write access. An approval also stops counting when new commits are pushed, so that every applied change has been seen. The number of approvals comes from the [default branch](#apply-conditions), so that a pull request cannot lower it, whatever branch it is opened into. Protect the default branch, since whoever can push to it can change the conditions.
 - **The GitHub token stays with mu.** mu removes `github_token` and `MU_PLAN_ENCRYPTION_KEY` from its environment when it starts, so Terraform and the pull request's code do not inherit them. Other secrets you pass to the step, such as cloud credentials, are still visible to them.
 - **The mu binary is pinned by checksum.** The action downloads mu from this repository's releases and checks its SHA-256 against the value in `action.yaml`, so a release asset replaced after the release is not run.
-- **Pin the action.** Use a tag such as `v0.0.13` or a commit SHA when you need to control upgrades.
+- **Pin the action.** Use a tag such as `v0.0.14` or a commit SHA when you need to control upgrades.
 
 ## Limitations
 
@@ -580,12 +580,12 @@ make build-linux-x86_64 VERSION=v0.0.0-dev # ./bin/mu_Linux_x86_64.tar.gz
 
 ### Releasing
 
-1. **Actions → release mu application → Run workflow** on `main` with the new version, e.g. `v0.0.13`. This creates the `mu/v0.0.13` tag and a release with the Linux binaries. Turn on `dry_run` to only build.
-2. The workflow opens the pull request `chore: Update mu version to v0.0.13`, which points `action.yaml` at the new release and its SHA-256 checksum. The workflow checks that the published asset matches the build before it opens the pull request. Merge it.
+1. **Actions → release mu application → Run workflow** on `main` with the new version, e.g. `v0.0.14`. This creates the `mu/v0.0.14` tag and a release with the Linux binaries. Turn on `dry_run` to only build.
+2. The workflow opens the pull request `chore: Update mu version to v0.0.14`, which points `action.yaml` at the new release and its SHA-256 checksum. The workflow checks that the published asset matches the build before it opens the pull request. Merge it.
 3. Tag the merge commit with the action version and push the tag:
 
    ```sh
-   git tag v0.0.13 <merge commit> && git push origin v0.0.13
+   git tag v0.0.14 <merge commit> && git push origin v0.0.14
    ```
 
    The **Update Major Version** workflow then moves the `v0` tag, so users of `yu-icchi/mu@v0` get the new release.
