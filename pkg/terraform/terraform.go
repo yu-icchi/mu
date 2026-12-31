@@ -150,9 +150,13 @@ func (t *terraform) install(ctx context.Context) (string, error) {
 			Product: product.Terraform,
 		}
 	} else {
+		ver, err := version.NewVersion(t.version)
+		if err != nil {
+			return "", err
+		}
 		t.installer = &releases.ExactVersion{
 			Product: product.Terraform,
-			Version: version.Must(version.NewVersion(t.version)),
+			Version: ver,
 		}
 	}
 	return t.installer.Install(ctx)

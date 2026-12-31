@@ -74,6 +74,10 @@ func newTestPullRequest(mergeableState string, labels ...string) *github.PullReq
 	return pr
 }
 
+// notCancelled matches a context that still works for requests. What mu cleans up at the end needs
+// one, also when the run was cancelled.
+var notCancelled = gomock.Cond(func(ctx context.Context) bool { return ctx.Err() == nil })
+
 // testCommenter is the author of the comments that newTestComment returns.
 const testCommenter = "alice"
 
@@ -313,7 +317,7 @@ projects:
 	m.github.EXPECT().AddPullRequestLabels(ctx, 1, []string{"mu_in_progress_1"}).Return(nil)
 	// The error ends the run here.
 	m.github.EXPECT().DeleteArtifactsByNames(ctx, []string{"mu_prod__1_" + testCommits[0]}).Return(assert.AnError)
-	m.github.EXPECT().DeleteLabel(ctx, "mu_in_progress_1").Return(nil)
+	m.github.EXPECT().DeleteLabel(notCancelled, "mu_in_progress_1").Return(nil)
 
 	event := &github.PullRequestEvent{PullRequestEvent: githubv3.PullRequestEvent{
 		Action:      new(github.Synchronize),
@@ -492,7 +496,7 @@ projects:
 			// Terraform is not expected to run, and no plan to be downloaded.
 			m.github.EXPECT().CreateLabel(ctx, "mu_in_progress_1", gomock.Any(), "").Return(nil).AnyTimes()
 			m.github.EXPECT().AddPullRequestLabels(ctx, 1, []string{"mu_in_progress_1"}).Return(nil).AnyTimes()
-			m.github.EXPECT().DeleteLabel(ctx, "mu_in_progress_1").Return(nil).AnyTimes()
+			m.github.EXPECT().DeleteLabel(notCancelled, "mu_in_progress_1").Return(nil).AnyTimes()
 			m.github.EXPECT().ListFiles(ctx, 1).Return([]string{"infra/prod/main.tf"}, nil).AnyTimes()
 			m.github.EXPECT().ListReviews(ctx, 1).Return(nil, nil).AnyTimes()
 			m.github.EXPECT().MultiGetArtifactsByNames(ctx, gomock.Any()).DoAndReturn(

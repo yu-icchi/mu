@@ -75,6 +75,7 @@ You can also run `mu plan` from a comment at any time, for example for projects 
          paths:
            - "**/*.tf"
            - "**/*.tfvars"
+           - ".terraform.lock.hcl"
    ```
 
 2. Add the workflow below as `.github/workflows/mu.yaml`, and give the job access to your cloud credentials (see [Workflow](#workflow)).
@@ -171,6 +172,7 @@ projects:
       auto: true
       paths:
         - "**/*.tf"
+        - ".terraform.lock.hcl"
 ```
 
 ### Reference
@@ -182,7 +184,7 @@ projects:
 | `projects[].name` | yes | | Unique project name, used with `-p` and in label and artifact names. |
 | `projects[].dir` | yes | | Directory of the Terraform root module, relative to the repository root. All Terraform commands run here. |
 | `projects[].workspace` | | `default` | Terraform workspace. Selected after `terraform init`, and created if it does not exist. |
-| `projects[].terraform.version` | | `default_terraform_version` input (`latest`) | Terraform version to install, e.g. `1.9.8`, or `latest`. |
+| `projects[].terraform.version` | | `default_terraform_version` input (`latest`) | Terraform version to install: an exact version such as `1.9.8`, or `latest`. Ranges such as `~> 1.9` are not supported. |
 | `projects[].terraform.exec_path` | | | Path to a Terraform binary to use instead of installing one. If `terraform.version` is also set, mu fails when the binary reports a different version. |
 | `projects[].terraform.vars` | | | Variables passed as `-var` to `plan` and `import`, as `key=value`. |
 | `projects[].terraform.var_files` | | | Files passed as `-var-file` to `plan` and `import`, relative to `dir`. |
@@ -197,7 +199,7 @@ projects:
 
 When `backend_config` or `backend_config_path` is set, `terraform init` also runs with `-reconfigure`.
 
-mu checks the file before it runs Terraform, and fails with `invalid config` when a required key is missing, a key is not in this table (for example a typo such as `require_approval`), two projects have the same name, or a pattern in `plan.paths` is not valid.
+mu checks the file before it runs Terraform, and fails with `invalid config` when a required key is missing, a key is not in this table (for example a typo such as `require_approval`), two projects have the same name, a pattern in `plan.paths` is not valid, or a Terraform version is not exact.
 
 ### Path patterns
 
@@ -207,11 +209,14 @@ mu checks the file before it runs Terraform, and fails with `invalid config` whe
 |---|---|
 | `*.tf` | `.tf` files directly in `dir`, not in subdirectories |
 | `**/*.tf` | `.tf` files in `dir` and all of its subdirectories |
-| `*.tf*` | `.tf`, `.tfvars` and similar files directly in `dir` |
+| `*.tf*` | `.tf`, `.tfvars` and similar files directly in `dir`, but not `.terraform.lock.hcl` |
+| `.terraform.lock.hcl` | the dependency lock file of the project |
 | `**` | every file in `dir` |
 | `!**/*.md` | excludes Markdown files matched by earlier patterns |
 
 Patterns are matched against the files changed in the pull request. Later patterns take precedence, so put exclusions (`!`) after the patterns they narrow.
+
+Unless you use `**`, list `.terraform.lock.hcl` too. Otherwise a pull request that only updates providers is not planned.
 
 ### Apply conditions
 
@@ -382,7 +387,7 @@ This keeps two pull requests from changing the same infrastructure at the same t
 
 ### Run lock
 
-Only one mu command runs at a time per pull request. While a command runs, the pull request has the label `mu_in_progress_<number>`, and other commands on the same pull request are rejected with a comment. The label is removed when the command finishes. If a run was cancelled before it could remove the label, delete the label or comment `mu unlock`.
+Only one mu command runs at a time per pull request. While a command runs, the pull request has the label `mu_in_progress_<number>`, and other commands on the same pull request are rejected with a comment. The label is removed when the command finishes, also when the run is cancelled. GitHub stops a cancelled run after about 10 seconds, though. If Terraform needs longer than that to stop, the label stays, so delete it or comment `mu unlock`. A state lock can be left in the same way, see [Troubleshooting](#troubleshooting).
 
 ## Results
 
@@ -425,7 +430,7 @@ The full Terraform output of each command is written to the job summary of the w
 | `github_token` | `${{ github.token }}` | Token used for comments, labels, statuses and artifacts. |
 | `config_path` | `.github/mu.yml` | Path of the configuration file. |
 | `allow_commands` | `plan,apply,unlock` | Comma-separated comment commands that may run: `plan`, `apply`, `unlock`, `import`, `state`. `help` is always allowed. |
-| `default_terraform_version` | `latest` | Terraform version for projects without `terraform.version`. |
+| `default_terraform_version` | `latest` | Terraform version for projects without `terraform.version`: an exact version, or `latest`. |
 | `disable_summary_log` | `false` | Do not write Terraform output to the job summary. |
 | `emoji_reaction` | `+1` | Reaction added to comments that mu picks up: `+1`, `-1`, `laugh`, `confused`, `heart`, `hooray`, `rocket` or `eyes`. |
 | `provider_plugin_cache` | `false` | Cache Terraform provider plugins between runs with `actions/cache`. |
@@ -536,7 +541,7 @@ Limits:
 
 ## Limitations
 
-- Runs only on Linux x86_64 runners. The action downloads the `x86_64` build of mu and needs `bash`, `curl` and `tar`.
+- Runs only on Linux x86_64 runners. The action downloads the `x86_64` build of mu and needs `bash`, `curl` and `tar`. Self-hosted runners need version 2.327.1 or later, since the GitHub actions that mu uses run on Node.js 24.
 - Handles only the `pull_request` and `issue_comment` events. `pull_request_target` is not supported.
 - Merge queues do not work with a required `mu/apply` status, since mu does not run for the commits of the queue.
 - GitHub does not say why it blocks a merge, so mu checks the usual reasons: reviews, conversations and required checks. When a required `mu/apply` status blocks the merge, `mu apply` does not notice other reasons, such as unsigned commits or required deployments. GitHub still enforces them at the merge.
@@ -564,7 +569,7 @@ Limits:
 | `At least N approvals are required before running mu apply.` | The project has `apply.require_approvals`. Only approvals of the latest commit by people with write access count, so approvals from before the last push need to be given again. Get the approving reviews and comment `mu apply` again. If the number is not the one in your pull request, see [Apply conditions](#apply-conditions). |
 | `Nothing was applied, because ... does not exist on the default branch` | `mu apply` reads the [apply conditions](#apply-conditions) from the configuration file on the default branch, which has no file at `config_path`. Merge the configuration file there first. A file that the workflow generates is not enough. |
 | `the config file is outside the repository` | `config_path` points outside the repository, so `mu apply` cannot read the file from the default branch. Move the configuration file into the repository. |
-| `invalid config` | The [configuration file](#reference) has a mistake, which the message names: a missing or unknown key, a project name used twice, or an invalid pattern in `plan.paths`. If the message says `on the default branch`, the mistake is in the file there, so fix it on that branch. |
+| `invalid config` | The [configuration file](#reference) has a mistake, which the message names: a missing or unknown key, a project name used twice, an invalid pattern in `plan.paths`, or a Terraform version that is neither exact, such as `1.9.8`, nor `latest`. If the message says `on the default branch`, the mistake is in the file there, so fix it on that branch. |
 | `terraform version mismatch` | The binary at `terraform.exec_path` is not the version in `terraform.version`. |
 | `Error acquiring the state lock` in the plan or apply output | A Terraform state lock is left from an interrupted run. Release it with `mu unlock -p PROJECT --force-unlock LOCK_ID`. |
 

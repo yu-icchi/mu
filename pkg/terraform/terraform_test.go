@@ -89,6 +89,11 @@ func TestTerraform_CompareVersion(t *testing.T) {
 	}
 }
 
+func TestTerraform_Setup_invalidVersion(t *testing.T) {
+	err := New(&Params{Version: "~> 1.9", WorkDir: t.TempDir()}).Setup(context.Background())
+	require.ErrorContains(t, err, "~> 1.9")
+}
+
 func TestTerraform_SwitchWorkspace(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

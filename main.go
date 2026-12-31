@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/yu-icchi/mu/pkg/action"
 	"github.com/yu-icchi/mu/pkg/app"
@@ -34,7 +35,9 @@ var (
 func main() {
 	_, _ = fmt.Fprintf(os.Stdout, "mu (version=%s, commit=%s, date=%s)\n", version, commit, date)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// When a run is cancelled, GitHub sends SIGINT, SIGTERM 7.5 seconds later, and then kills the
+	// process. mu needs all of this time: Terraform has to stop and release the state lock first.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	owner := action.Owner()

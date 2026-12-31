@@ -1068,7 +1068,7 @@ func TestApp_executeTerraformApply_targets(t *testing.T) {
 				// tfApply finds no plan file and comments.
 				m.github.EXPECT().CreateIssueComment(ctx, 1, gomock.Any()).Return(nil)
 			}
-			m.github.EXPECT().DeleteLabel(ctx, "mu_in_progress_1").Return(nil)
+			m.github.EXPECT().DeleteLabel(notCancelled, "mu_in_progress_1").Return(nil)
 
 			pr := newTestPullRequest("clean")
 			pr.HeadSHA = "test-sha"

@@ -75,14 +75,16 @@ runs:
         mkdir -p ~/.terraform.d/plugin-cache
       shell: bash
     - if: (steps.pull_request.outputs.enable == 'true' || steps.issue_comment.outputs.enable == 'true') && inputs.provider_plugin_cache == 'true'
-      uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         key: mu-terraform-${{ runner.os }}-plugin-cache
         path: ~/.terraform.d/plugin-cache
         restore-keys: mu-terraform-${{ runner.os }}-
     - id: mu
       if: steps.pull_request.outputs.enable == 'true' || steps.issue_comment.outputs.enable == 'true'
-      run: /usr/local/bin/mu
+      # exec, because GitHub sends the signals of a cancelled run only to the shell. mu has to get them
+      # to stop Terraform and to remove the in-progress label.
+      run: exec /usr/local/bin/mu
       shell: bash
       env:
         INPUT_GITHUB_TOKEN: ${{ inputs.github_token }}
@@ -93,7 +95,7 @@ runs:
         INPUT_EMOJI_REACTION: ${{ inputs.emoji_reaction }}
         INPUT_PLAN_RETENTION_DAYS: ${{ inputs.plan_retention_days }}
         INPUT_UPLOAD_ARTIFACT_DIR: ./mu-dynamic-upload-artifact-action
-        INPUT_UPLOAD_ARTIFACT_VERSION: 4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        INPUT_UPLOAD_ARTIFACT_VERSION: cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
     # Also when mu failed: the plans of the projects that did not fail can be applied.
     - if: ${{ !cancelled() && steps.mu.outputs.upload_artifact == 'true' }}
       uses: ./mu-dynamic-upload-artifact-action
