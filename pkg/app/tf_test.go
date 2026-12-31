@@ -289,7 +289,7 @@ func newTestProjects(t *testing.T) (*config.Config, []string) {
 func expectTerraformSetup(ctx context.Context, m *mock, files []string) {
 	m.github.EXPECT().CreateLabel(ctx, "mu_in_progress_1", gomock.Any(), "").Return(nil)
 	m.github.EXPECT().AddPullRequestLabels(ctx, 1, []string{"mu_in_progress_1"}).Return(nil)
-	m.github.EXPECT().DeleteLabel(ctx, "mu_in_progress_1").Return(nil)
+	m.github.EXPECT().DeleteLabel(notCancelled, "mu_in_progress_1").Return(nil)
 	m.github.EXPECT().ListFiles(ctx, 1).Return(files, nil)
 	m.github.EXPECT().CreateCommitStatus(ctx, gomock.Any()).Return(nil).AnyTimes()
 	m.github.EXPECT().FindPullRequestByLabel(ctx, gomock.Any()).Return(&github.PullRequest{Number: 1}, nil).AnyTimes()

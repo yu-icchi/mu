@@ -10,11 +10,15 @@ import (
 	"strings"
 
 	"github.com/go-playground/validator/v10"
+	"github.com/hashicorp/go-version"
 	"github.com/moby/patternmatcher"
 	"gopkg.in/yaml.v3"
 )
 
 var ErrInvalidConfig = errors.New("invalid config")
+
+// latestVersion is the terraform.version that stands for the latest release of Terraform.
+const latestVersion = "latest"
 
 type Config struct {
 	Version                 int        `yaml:"version" validate:"oneof=1"`
@@ -72,6 +76,9 @@ func (c *Config) Validate() error {
 		if err := project.Plan.validatePaths(project.Dir); err != nil {
 			return fmt.Errorf("project %q: %w: %w", project.Name, err, ErrInvalidConfig)
 		}
+		if err := project.Terraform.validateVersion(); err != nil {
+			return fmt.Errorf("project %q: %w", project.Name, err)
+		}
 	}
 	return nil
 }
@@ -97,7 +104,7 @@ func (c *Config) UnmarshalYAML(unmarshal func(any) error) error {
 			if c.defaultTerraformVersion != "" {
 				project.Terraform.Version = c.defaultTerraformVersion
 			} else {
-				project.Terraform.Version = "latest"
+				project.Terraform.Version = latestVersion
 			}
 		}
 	}
@@ -173,6 +180,20 @@ func (t *Terraform) GetVersion() string {
 		return ""
 	}
 	return t.Version
+}
+
+// validateVersion checks that the version is one that mu can install and compare with the output of
+// terraform version. That is written in full, so neither 1.9 nor v1.9.8 would ever match.
+func (t *Terraform) validateVersion() error {
+	ver := t.GetVersion()
+	if ver == "" || strings.EqualFold(ver, latestVersion) {
+		return nil
+	}
+	if parsed, err := version.NewVersion(ver); err != nil || parsed.String() != ver {
+		return fmt.Errorf("invalid Terraform version %q in terraform.version or default_terraform_version: "+
+			"it must be an exact version such as 1.9.8, or %s: %w", ver, latestVersion, ErrInvalidConfig)
+	}
+	return nil
 }
 
 func (t *Terraform) GetExecPath() string {

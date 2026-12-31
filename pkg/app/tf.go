@@ -58,11 +58,7 @@ func (a *App) executeTerraformAutoPlan(
 		}
 		return err
 	}
-	defer func() {
-		if err := a.deleteProgressLabel(ctx, prNum); err != nil {
-			a.logger.Error(err.Error())
-		}
-	}()
+	defer a.releaseProgressLabel(ctx, prNum)
 
 	return a.planProjects(ctx, prNum, sha, projects, targets, &command.Plan{})
 }
@@ -197,11 +193,7 @@ func (a *App) executeTerraformPlan(
 		}
 		return err
 	}
-	defer func() {
-		if err := a.deleteProgressLabel(ctx, prNum); err != nil {
-			a.logger.Error(err.Error())
-		}
-	}()
+	defer a.releaseProgressLabel(ctx, prNum)
 
 	modifiedFiles, err := a.github.ListFiles(ctx, prNum)
 	if err != nil {
@@ -280,11 +272,7 @@ func (a *App) executeTerraformApply(
 		}
 		return err
 	}
-	defer func() {
-		if err := a.deleteProgressLabel(ctx, prNum); err != nil {
-			a.logger.Error(err.Error())
-		}
-	}()
+	defer a.releaseProgressLabel(ctx, prNum)
 
 	modifiedFiles, err := a.github.ListFiles(ctx, prNum)
 	if err != nil {
@@ -404,11 +392,7 @@ func (a *App) executeTerraformImport(
 		}
 		return err
 	}
-	defer func() {
-		if err := a.deleteProgressLabel(ctx, prNum); err != nil {
-			a.logger.Error(err.Error())
-		}
-	}()
+	defer a.releaseProgressLabel(ctx, prNum)
 
 	modifiedFiles, err := a.github.ListFiles(ctx, prNum)
 	if err != nil {
@@ -457,11 +441,7 @@ func (a *App) executeTerraformStateRm(
 		}
 		return err
 	}
-	defer func() {
-		if err := a.deleteProgressLabel(ctx, prNum); err != nil {
-			a.logger.Error(err.Error())
-		}
-	}()
+	defer a.releaseProgressLabel(ctx, prNum)
 
 	modifiedFiles, err := a.github.ListFiles(ctx, prNum)
 	if err != nil {
@@ -584,7 +564,16 @@ func (a *App) createProgressLabel(ctx context.Context, prNum int, sha string) er
 	if err := a.github.CreateLabel(ctx, label, desc, ""); err != nil {
 		return err
 	}
-	return a.github.AddPullRequestLabels(ctx, prNum, []string{label})
+	return a.attachNewLabel(ctx, prNum, label)
+}
+
+// releaseProgressLabel deletes the in-progress label at the end of a command, also when the run was
+// cancelled: ctx is done by then, and a request with it would leave the label and block the pull
+// request until someone comments mu unlock.
+func (a *App) releaseProgressLabel(ctx context.Context, prNum int) {
+	if err := a.deleteProgressLabel(context.WithoutCancel(ctx), prNum); err != nil {
+		a.logger.Error(err.Error())
+	}
 }
 
 func (a *App) deleteProgressLabel(ctx context.Context, prNum int) error {

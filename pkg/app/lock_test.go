@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	githubv3 "github.com/google/go-github/v93/github"
@@ -120,8 +121,32 @@ func TestApp_lock(t *testing.T) {
 				mock.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(nil, github.ErrNotFound)
 				mock.github.EXPECT().CreateLabel(ctx, "mu_lock_test", "PR: #1", "ff0000").Return(nil)
 				mock.github.EXPECT().AddPullRequestLabels(ctx, 1, []string{"mu_lock_test"}).Return(assert.AnError)
+				// Without this, the label would lock out every pull request.
+				mock.github.EXPECT().DeleteLabel(notCancelled, "mu_lock_test").Return(nil)
 			},
 			expect: assert.AnError,
+		},
+		{
+			name: "this pull request created the label, but does not have it",
+			args: args{
+				ctx:         context.Background(),
+				project:     "test",
+				prNum:       1,
+				commandType: command.PlanType,
+				color:       "ff0000",
+			},
+			prepare: func(ctx context.Context, mock *mock, t *testing.T) {
+				mock.github.EXPECT().FindPullRequestByLabel(ctx, "mu_lock_test").Return(nil, github.ErrNotFound)
+				mock.github.EXPECT().CreateLabel(ctx, "mu_lock_test", "PR: #1", "ff0000").Return(&githubv3.ErrorResponse{
+					Errors: []githubv3.Error{{Code: "already_exists"}},
+				})
+				mock.github.EXPECT().GetLabel(ctx, "mu_lock_test").Return(&github.Label{
+					Name:        "mu_lock_test",
+					Description: "PR: #1",
+				}, nil)
+				mock.github.EXPECT().AddPullRequestLabels(ctx, 1, []string{"mu_lock_test"}).Return(nil)
+			},
+			expect: nil,
 		},
 		{
 			name: "already locked: failed to create issue comment",
@@ -232,6 +257,48 @@ func TestApp_lock(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
+		})
+	}
+}
+
+// A label that is not on the pull request is out of reach for mu unlock, so none may be left behind.
+func TestApp_attachNewLabel_failed(t *testing.T) {
+	t.Parallel()
+	labels := map[string]func(ctx context.Context, app *App) error{
+		"mu_lock_test": func(ctx context.Context, app *App) error {
+			return app.lock(ctx, "test", 1, command.PlanType, "")
+		},
+		"mu_in_progress_1": func(ctx context.Context, app *App) error {
+			return app.createProgressLabel(ctx, 1, "")
+		},
+	}
+	for label, create := range labels {
+		t.Run(label+": the run is cancelled", func(t *testing.T) {
+			t.Parallel()
+			app, m := newTestAppAndMock(gomock.NewController(t))
+			ctx, cancel := context.WithCancel(context.Background())
+			m.github.EXPECT().FindPullRequestByLabel(ctx, label).Return(nil, github.ErrNotFound).MaxTimes(1)
+			m.github.EXPECT().CreateLabel(ctx, label, gomock.Any(), "").Return(nil)
+			m.github.EXPECT().AddPullRequestLabels(ctx, 1, []string{label}).
+				DoAndReturn(func(ctx context.Context, _ int, _ []string) error {
+					cancel()
+					return ctx.Err()
+				})
+			m.github.EXPECT().DeleteLabel(notCancelled, label).Return(nil)
+			require.ErrorIs(t, create(ctx, app), context.Canceled)
+		})
+
+		t.Run(label+": the error names the label that is left", func(t *testing.T) {
+			t.Parallel()
+			app, m := newTestAppAndMock(gomock.NewController(t))
+			ctx := context.Background()
+			m.github.EXPECT().FindPullRequestByLabel(ctx, label).Return(nil, github.ErrNotFound).MaxTimes(1)
+			m.github.EXPECT().CreateLabel(ctx, label, gomock.Any(), "").Return(nil)
+			m.github.EXPECT().AddPullRequestLabels(ctx, 1, []string{label}).Return(assert.AnError)
+			m.github.EXPECT().DeleteLabel(notCancelled, label).Return(errors.New("bad gateway"))
+			err := create(ctx, app)
+			require.ErrorIs(t, err, assert.AnError)
+			require.ErrorContains(t, err, "delete the label "+label+": bad gateway")
 		})
 	}
 }

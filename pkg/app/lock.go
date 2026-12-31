@@ -45,12 +45,31 @@ func (a *App) lock(
 		if err != nil {
 			return err
 		}
+		if lockLabel.Description == lockDesc {
+			// This pull request created the label, but does not have it: an earlier run stopped in
+			// between. No other pull request can hold the lock.
+			return a.attachNewLabel(ctx, prNum, label)
+		}
 		if err := a.notifyLockedMessage(ctx, prNum, commandType, lockLabel.Description); err != nil {
 			return err
 		}
 		return errAlreadyLocked
 	}
-	return a.github.AddPullRequestLabels(ctx, prNum, []string{label})
+	return a.attachNewLabel(ctx, prNum, label)
+}
+
+// attachNewLabel adds a label that nobody else uses to the pull request. If that fails, it deletes
+// the label. It would lock out every pull request otherwise, and mu unlock would not find it.
+func (a *App) attachNewLabel(ctx context.Context, prNum int, label string) error {
+	err := a.github.AddPullRequestLabels(ctx, prNum, []string{label})
+	if err == nil {
+		return nil
+	}
+	// The reason can be that the run was cancelled, so do not use ctx itself.
+	if deleteErr := a.github.DeleteLabel(context.WithoutCancel(ctx), label); deleteErr != nil {
+		return errors.Join(err, fmt.Errorf("delete the label %s: %w", label, deleteErr))
+	}
+	return err
 }
 
 func (a *App) notifyLockedMessage(ctx context.Context, prNum int, commandType command.Type, description string) error {

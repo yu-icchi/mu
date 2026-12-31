@@ -548,6 +548,64 @@ projects:
 	}
 }
 
+func TestConfig_Validate_terraformVersion(t *testing.T) {
+	t.Parallel()
+	const project = `version: 1
+projects:
+  - {name: a, dir: a, plan: {paths: ["**"]}, terraform: {version: "%s"}}
+`
+	tests := map[string]bool{
+		"":             true,
+		"latest":       true,
+		"Latest":       true,
+		"1.9.8":        true,
+		"1.10.0-beta1": true,
+		"1.9.8+ent":    true,
+		// Ranges are not supported.
+		"~> 1.9":   false,
+		">= 1.9.0": false,
+		"1.9.x":    false,
+		// These never match the output of terraform version, which has 1.9.0 and 1.9.8.
+		"1.9":    false,
+		"v1.9.8": false,
+		"stable": false,
+	}
+	for version, valid := range tests {
+		// The version of a project and the input default_terraform_version take the same path.
+		inputs := map[string]func() (*Config, error){
+			"terraform.version": func() (*Config, error) {
+				return Parse(fmt.Appendf(nil, project, version), WithDefaultTerraformVersion("1.0.0"))
+			},
+			"default_terraform_version": func() (*Config, error) {
+				return Parse(fmt.Appendf(nil, project, ""), WithDefaultTerraformVersion(version))
+			},
+		}
+		for input, parse := range inputs {
+			t.Run(fmt.Sprintf("%s %q", input, version), func(t *testing.T) {
+				t.Parallel()
+				cfg, err := parse()
+				require.NoError(t, err)
+				err = cfg.Validate()
+				if valid {
+					require.NoError(t, err)
+					return
+				}
+				require.ErrorIs(t, err, ErrInvalidConfig)
+				require.ErrorContains(t, err, fmt.Sprintf(`project "a": invalid Terraform version %q`, version))
+				require.ErrorContains(t, err, input)
+			})
+		}
+	}
+}
+
+// The README recommends this pattern, since neither of the usual ones matches the lock file.
+func TestPlan_HasMatchedPaths_lockFile(t *testing.T) {
+	t.Parallel()
+	files := []string{"infra/prod/.terraform.lock.hcl"}
+	assert.False(t, (&Plan{Paths: []string{"**/*.tf", "*.tf*"}}).HasMatchedPaths("infra/prod", files))
+	assert.True(t, (&Plan{Paths: []string{"**/*.tf", ".terraform.lock.hcl"}}).HasMatchedPaths("infra/prod", files))
+}
+
 func TestConfig_UseApplyOf(t *testing.T) {
 	t.Parallel()
 	// approvals of 0 stand for a project without apply.

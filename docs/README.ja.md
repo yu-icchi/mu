@@ -77,6 +77,7 @@ mu は、プルリクエストが作成されると Terraform の変更を plan 
          paths:
            - "**/*.tf"
            - "**/*.tfvars"
+           - ".terraform.lock.hcl"
    ```
 
 2. 下のワークフローを `.github/workflows/mu.yaml` として追加し、ジョブがクラウドの認証情報を使えるようにします（[ワークフロー](#ワークフロー)を参照）。
@@ -173,6 +174,7 @@ projects:
       auto: true
       paths:
         - "**/*.tf"
+        - ".terraform.lock.hcl"
 ```
 
 ### リファレンス
@@ -184,7 +186,7 @@ projects:
 | `projects[].name` | はい | | 重複しないプロジェクト名。`-p` での指定や、ラベルとアーティファクトの名前に使われます。 |
 | `projects[].dir` | はい | | Terraform のルートモジュールのディレクトリ。リポジトリのルートからの相対パスで指定します。Terraform のコマンドは、すべてここで実行されます。 |
 | `projects[].workspace` | | `default` | Terraform の workspace。`terraform init` の後に選択され、存在しなければ作成されます。 |
-| `projects[].terraform.version` | | 入力 `default_terraform_version` の値（`latest`） | インストールする Terraform のバージョン。`1.9.8` のような値か、`latest` を指定します。 |
+| `projects[].terraform.version` | | 入力 `default_terraform_version` の値（`latest`） | インストールする Terraform のバージョン。`1.9.8` のような正確なバージョンか、`latest` を指定します。`~> 1.9` のような範囲は指定できません。 |
 | `projects[].terraform.exec_path` | | | インストールする代わりに使う Terraform バイナリのパス。`terraform.version` も設定していて、バイナリのバージョンが異なる場合、mu は失敗します。 |
 | `projects[].terraform.vars` | | | `plan` と `import` に `-var` として渡す変数。`key=value` の形式で指定します。 |
 | `projects[].terraform.var_files` | | | `plan` と `import` に `-var-file` として渡すファイル。`dir` からの相対パスで指定します。 |
@@ -199,7 +201,7 @@ projects:
 
 `backend_config` または `backend_config_path` を設定すると、`terraform init` は `-reconfigure` 付きで実行されます。
 
-mu は Terraform を実行する前にこのファイルを検査し、次の場合は `invalid config` で失敗します。必須のキーがない場合、この表にないキーがある場合（`require_approval` のような打ち間違いなど）、2 つのプロジェクトの名前が同じ場合、`plan.paths` のパターンが正しくない場合です。
+mu は Terraform を実行する前にこのファイルを検査し、次の場合は `invalid config` で失敗します。必須のキーがない場合、この表にないキーがある場合（`require_approval` のような打ち間違いなど）、2 つのプロジェクトの名前が同じ場合、`plan.paths` のパターンが正しくない場合、Terraform のバージョンが正確に指定されていない場合です。
 
 ### パスのパターン
 
@@ -209,11 +211,14 @@ mu は Terraform を実行する前にこのファイルを検査し、次の場
 |---|---|
 | `*.tf` | `dir` 直下の `.tf` ファイル（サブディレクトリは含まない） |
 | `**/*.tf` | `dir` とすべてのサブディレクトリにある `.tf` ファイル |
-| `*.tf*` | `dir` 直下の `.tf` や `.tfvars` などのファイル |
+| `*.tf*` | `dir` 直下の `.tf` や `.tfvars` などのファイル（`.terraform.lock.hcl` は含まない） |
+| `.terraform.lock.hcl` | プロジェクトの依存関係ロックファイル |
 | `**` | `dir` 以下のすべてのファイル |
 | `!**/*.md` | それより前のパターンに一致した Markdown ファイルを除外 |
 
 パターンは、プルリクエストで変更されたファイルと照合されます。後に書いたパターンが優先されるので、除外（`!`）は、対象を絞り込みたいパターンより後に書いてください。
+
+`**` を使わない場合は、`.terraform.lock.hcl` も指定してください。指定しないと、プロバイダーの更新だけを行うプルリクエストは plan されません。
 
 ### apply の条件
 
@@ -384,7 +389,7 @@ mu state -p production rm aws_s3_bucket.logs aws_s3_bucket.assets -- -dry-run
 
 ### 実行中のロック
 
-1 つのプルリクエストで同時に実行できる mu のコマンドは 1 つだけです。コマンドの実行中は、プルリクエストに `mu_in_progress_<number>` ラベルが付きます。その間、同じプルリクエストのほかのコマンドは拒否され、その旨がコメントされます。ラベルは、コマンドが終わると外れます。ラベルを外す前に実行がキャンセルされた場合は、ラベルを削除するか、`mu unlock` とコメントしてください。
+1 つのプルリクエストで同時に実行できる mu のコマンドは 1 つだけです。コマンドの実行中は、プルリクエストに `mu_in_progress_<number>` ラベルが付きます。その間、同じプルリクエストのほかのコマンドは拒否され、その旨がコメントされます。ラベルは、コマンドが終わると外れます。実行がキャンセルされた場合も同じです。ただし GitHub は、キャンセルから約 10 秒で実行を強制終了します。Terraform の停止にそれより長くかかるとラベルが残るので、ラベルを削除するか、`mu unlock` とコメントしてください。同じ理由で state のロックが残ることもあります（[トラブルシューティング](#トラブルシューティング)を参照）。
 
 ## 結果の表示
 
@@ -427,7 +432,7 @@ mu は、プロジェクトとコマンドごとに、プルリクエストの�
 | `github_token` | `${{ github.token }}` | コメント、ラベル、ステータス、アーティファクトに使うトークン。 |
 | `config_path` | `.github/mu.yml` | 設定ファイルのパス。 |
 | `allow_commands` | `plan,apply,unlock` | 実行を許可するコメントコマンド。`plan`、`apply`、`unlock`、`import`、`state` をカンマ区切りで指定します。`help` は常に許可されます。 |
-| `default_terraform_version` | `latest` | `terraform.version` を設定していないプロジェクトの Terraform のバージョン。 |
+| `default_terraform_version` | `latest` | `terraform.version` を設定していないプロジェクトの Terraform のバージョン。正確なバージョンか、`latest` を指定します。 |
 | `disable_summary_log` | `false` | Terraform の出力をジョブサマリーに書き込みません。 |
 | `emoji_reaction` | `+1` | mu が受け付けたコメントに付けるリアクション。`+1`、`-1`、`laugh`、`confused`、`heart`、`hooray`、`rocket`、`eyes` のいずれか。 |
 | `provider_plugin_cache` | `false` | Terraform のプロバイダープラグインを、`actions/cache` で実行間にわたってキャッシュします。 |
@@ -538,7 +543,7 @@ Terraform は、機密（sensitive）と指定された値を `(sensitive value)
 
 ## 制限事項
 
-- Linux x86_64 のランナーでのみ動作します。アクションは mu の `x86_64` 版をダウンロードし、`bash`、`curl`、`tar` を必要とします。
+- Linux x86_64 のランナーでのみ動作します。アクションは mu の `x86_64` 版をダウンロードし、`bash`、`curl`、`tar` を必要とします。mu が使う GitHub のアクションは Node.js 24 で動くため、セルフホストランナーではバージョン 2.327.1 以降が必要です。
 - 扱えるイベントは `pull_request` と `issue_comment` だけです。`pull_request_target` には対応していません。
 - `mu/apply` ステータスを必須にすると、マージキューは使えません。mu は、キューのコミットに対しては実行されないためです。
 - GitHub はマージを妨げている理由を返さないため、mu は、レビュー、会話、必須のチェックという一般的な理由を調べます。必須の `mu/apply` ステータスがマージを妨げている場合、`mu apply` は、署名のないコミットや必須のデプロイなど、ほかの理由があっても気付きません。その場合も、マージ時には GitHub が確認します。
@@ -566,7 +571,7 @@ Terraform は、機密（sensitive）と指定された値を `(sensitive value)
 | `At least N approvals are required before running mu apply.` | プロジェクトに `apply.require_approvals` が設定されています。数えられるのは、書き込み権限を持つ人が最新コミットに対して行った承認だけなので、最後の push より前の承認はやり直す必要があります。必要な承認レビューを得てから、もう一度 `mu apply` とコメントしてください。数がプルリクエストの設定と異なる場合は、[apply の条件](#apply-の条件)を参照してください。 |
 | `Nothing was applied, because ... does not exist on the default branch` | `mu apply` は[apply の条件](#apply-の条件)をデフォルトブランチの設定ファイルから読み込みますが、`config_path` のパスにファイルがありません。先に設定ファイルをデフォルトブランチにマージしてください。ワークフローの中で生成したファイルでは不十分です。 |
 | `the config file is outside the repository` | `config_path` がリポジトリの外を指しているため、`mu apply` はデフォルトブランチからファイルを読み込めません。設定ファイルをリポジトリの中に移してください。 |
-| `invalid config` | [設定ファイル](#リファレンス)に間違いがあります。必須のキーがない、未知のキーがある、プロジェクト名が重複している、`plan.paths` のパターンが正しくない、のいずれかで、該当箇所はメッセージに表示されます。メッセージに `on the default branch` とある場合は、デフォルトブランチのファイルに間違いがあるので、そのブランチで修正してください。 |
+| `invalid config` | [設定ファイル](#リファレンス)に間違いがあります。必須のキーがない、未知のキーがある、プロジェクト名が重複している、`plan.paths` のパターンが正しくない、Terraform のバージョンが `1.9.8` のような正確な値でも `latest` でもない、のいずれかで、該当箇所はメッセージに表示されます。メッセージに `on the default branch` とある場合は、デフォルトブランチのファイルに間違いがあるので、そのブランチで修正してください。 |
 | `terraform version mismatch` | `terraform.exec_path` のバイナリが、`terraform.version` のバージョンと異なります。 |
 | plan または apply の出力に `Error acquiring the state lock` と表示される | 中断された実行によって、Terraform の state のロックが残っています。`mu unlock -p PROJECT --force-unlock LOCK_ID` で解除してください。 |
 
